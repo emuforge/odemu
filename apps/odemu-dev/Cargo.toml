@@ -1,0 +1,26 @@
+[package]
+name = "odemu-dev"
+description = "Runs odemu's core without a window, for developers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# For developers only, off by default and in no build that is published: `--firmware` runs a dump
+# of the developer's own console's BIOS in place of ours, and `compare` watches it at its boundary
+# (docs/development.md, "Watching the original"; the harness's guides/firmware.md).
+firmware = []
+
+[dependencies]
+# For reading a game from a file or a .zip.
+forge-app = { path = "../../../forge/crates/forge-app" }
+odemu-core = { path = "../../crates/odemu-core" }
+forge-mcs48.workspace = true
+forge-state.workspace = true

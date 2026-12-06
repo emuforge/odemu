@@ -1,0 +1,23 @@
+[package]
+name = "odemu-core"
+description = "The Magnavox Odyssey 2 as a library: a core that any front end can be built on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+forge-mcs48.workspace = true
+forge-state.workspace = true
+# The SHA-1 of a cartridge's data, which names the title in results.
+sha1_smol = "1"
+
+[build-dependencies]
+# Assembles our own BIOS from its source (src/bios/bios.s).
+forge-mcs48.workspace = true
