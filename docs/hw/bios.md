@@ -1,0 +1,72 @@
+# The BIOS
+
+The Odyssey²'s 8048 has 1 KB of ROM inside it, $000 to $3FF, with the console's own program: the
+BIOS. Every cartridge relies on it. odemu has its own (`crates/odemu-core/src/bios/bios.s`), and no
+player ever needs the original.
+
+**How ours is made** ([the harness's firmware guide](https://github.com/emuforge/harness/blob/main/guides/firmware.md)):
+it is written from what games are seen to do, and from watching the original run, from a dump of a
+developer's own console, where it meets the game: the calls from the game, the registers and memory
+it is given and gives back, what it writes to the RAMs, the 8244 and the ports, and when. Nothing
+inside it is traced, nobody here has disassembled it or read a listing of it, and none of its bytes
+are in this repository. `odemu-dev compare` (with the `firmware` feature) does the watching
+(`docs/development.md`).
+
+The routines are at the addresses where games call them. Our code at each is our own; how long it
+takes and how it stores its state are ours too, except where a game is shown to depend on them.
+
+## How a game meets it
+
+Found with `odemu-dev bios GAME --calls N` and `handoff`, over the library (131 games):
+
+- **Power on:** the BIOS jumps to the cartridge's $400 at once (2 cycles), with nothing set up.
+  The cartridge's first instruction is usually `JMP $2C3`: game select.
+- **Interrupts.** The 8244's interrupt goes to $003, and the BIOS jumps to the cartridge's $402;
+  the timer's to $007 and the cartridge's $404 (Dan Boris, 6.1). Most cartridges' $402 jumps back
+  to $009, where the BIOS's own handler begins:
+  - **$009** selects register bank 0, which is the BIOS's own during an interrupt (games run in
+    bank 1), points R0 at the status register ($A1), reads it into A, and jumps to the
+    cartridge's $406.
+  - Most cartridges' $406 jumps to **$01A**, the V-blank work: it counts the CPU's RAM byte $3E up
+    once a frame, and counts R3 (bank 0) down; when R3 reaches 0 it jumps to the cartridge's $40A,
+    and otherwise it returns from the interrupt (RETR) with the interrupted A and R0 as they were.
+  - The cartridge's $40A usually jumps to **$044** with A = R4 (bank 0), the place in a tune: it
+    plays the next note (the 8244's sound registers $A7-$AA), sets R3 to how many frames it lasts
+    and R4 to the next note, and returns from the interrupt.
+- **Game select ($2C3):** clears the 8244's objects to $F8, $A0 to $28, the sound register to
+  $55 $55 $55 and sound off, and waits for a key with interrupts on. Then it jumps to the
+  cartridge's $408 with register bank 1, the key in A and R1: row × 8 + (7 − column) of the
+  keyboard's matrix (key 0 is $07, 1 is $06, 9 is $0E, A is $27, the space bar $0B). Ours shows
+  its own prompt.
+
+## The routines
+
+| Address | Games | What it does, as found |
+|---|---|---|
+| $0E7 | 110 | Port 1 for the 8244: bit 3 low, bit 4 high, bit 6 low; the others kept |
+| $0EC | 104 | Port 1 for the RAM: bit 3 high, bits 4 and 6 low |
+| $11C | 85 | Display off: R0 = $A0, A = $A0 with bits 5 and 3 cleared, written back |
+| $127 | 78 | Display on: R0 = $A0, A = $A0 with bits 5 and 3 set, written back |
+| $134 | 38 | Port 1 for the 8244; R0 = $3F and the CPU's RAM byte $3F gets bit 7; A is it |
+| $0F1 | 24 | Clears the 8244's objects ($00-$7F) and turns the display on ($A0 = $28), interrupts on, bank 1 |
+| $15D | 3 | The next random number: bank 1's R5 and R6 change, A is R6 |
+| $1B0 | 10 | Prints into the update queue (below): Football gives it R0 = $3E, R1 = $51, R3 = X, R4 = Y, R5, R6, and gets records for 4 characters at $70-$7F; sets bit 7 of the flags, port 1 for the 8244, A = the flags. Not understood yet |
+| $3EA | 42 | Puts a character: R0 its slot in the 8244, R3 X, R4 Y, R5 its number, R6 its colour (bits 1 to 3). The 8244's pointer is number × 8 − Y/2, in 9 bits (the 8244's rule, `vdc.md`); at a quad's first character, Y and X go to all four. Then R0 is the next slot |
+
+### The update queue
+
+The 8244 refuses writes to its objects while they are shown, so the BIOS keeps updates in the
+external RAM and writes them in the next V-blank. Seen in Football (frames 101 to 103, `compare
+--watch xram:70` and `--watch vdc:10`): the queue grows down from $7F. Each record's top two bytes
+are a count n and an 8244 address, and the n bytes below them are the data, last first. When bit 7
+of the flags is set, the V-blank work writes each record, top first (the data to the address
+upward), and clears bit 7. Where the queue's bottom is kept is not found yet (not in the registers
+or RAM that `compare` shows changing).
+
+### Registers
+
+$11C and $127 use bank 0's R0 whatever bank the caller is in (Football, frame 263: bank 1's R0 kept,
+bank 0's set to $A0).
+
+Each row says what was seen; `docs/development.md` has the commands that show it again with a
+dump of one's own console.

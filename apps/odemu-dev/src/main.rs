@@ -31,6 +31,8 @@ usage: odemu-dev COMMAND GAME [options]
            8244. Values that could be the BIOS's own bytes are never shown. --calls N prints the
            first N calls that differed (--only ADDR: of that address), and --watch MEMORY:ADDR
            (iram, xram, vdc) the 8 bytes there before each, and after it on each side
+  handoff  the state when the cartridge first runs after power on: the CPU, its RAM, the RAM
+           and the 8244's registers; with --only ADDR, when the CPU first reaches ADDR
   regs     the 8244's registers after the frames, as hexadecimal
   charset  `odemu-dev charset FILE`: writes our character set as the 8244's 512 bytes, for a
            reference emulator that needs a file in the chip's place
@@ -175,7 +177,6 @@ fn console(game: &[u8], options: &Options) -> Result<Console, String> {
 
 #[cfg(feature = "firmware")]
 fn firmware(path: &str) -> Result<Box<[u8; 1024]>, String> {
-    /// The dumps that are known: their SHA-1 is a fact about the file.
     const KNOWN: [(&str, &str); 1] =
         [("b2e1955d957a475de2411770452eff4ea19f4cee", "Odyssey² / Videopac G7000 (o2bios)")];
     let data = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
@@ -272,6 +273,27 @@ fn bios_log(console: &mut Console, options: &Options) {
                     println!("{line}");
                     printed += 1;
                 }
+            }
+            if cpu.pc >= 0x400 && from < 0x400 && from != 0 && printed < options.calls {
+                println!(
+                    "frame {frame}   back to ${:03X}: A={:02X} R0-7={} PSW={:02X} P1={:02X} SP {}",
+                    cpu.pc,
+                    cpu.a,
+                    (0..8)
+                        .map(|r| format!("{:02X}", cpu.register(r)))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    cpu.read_psw(),
+                    bus.p1,
+                    if cpu.sp() == sp {
+                        "same"
+                    } else if cpu.sp() == sp.wrapping_sub(1) & 7 {
+                        "-1"
+                    } else {
+                        "other"
+                    }
+                );
+                printed += 1;
             }
             last = (cpu.pc, cpu.sp(), cpu.in_interrupt);
         };
@@ -449,6 +471,54 @@ fn main() -> ExitCode {
             };
             let report = forge_firmware::compare(&mut machine, &input, &firmware_options);
             print!("{}", report.text());
+            Ok(())
+        }
+        "handoff" => {
+            // The state when the CPU first runs the cartridge after power on: what the BIOS left.
+            // With --only ADDR: the first time the CPU reaches ADDR instead, with --hold's keys.
+            let mut steps = 0u64;
+            let mut frame = 1;
+            let mut until = console.begin_frame(held(&options, frame));
+            let done = |pc: u16| match options.only {
+                Some(at) => u32::from(pc) == at,
+                None => pc >= 0x400,
+            };
+            while !done(console.cpu.pc) && steps < 100_000_000 {
+                if console.cpu.cycles() >= until {
+                    console.end_frame();
+                    frame += 1;
+                    until = console.begin_frame(held(&options, frame));
+                }
+                console.step();
+                steps += 1;
+            }
+            println!("frame {frame}");
+            let cpu = &console.cpu;
+            println!(
+                "at ${:03X} after {} cycles: A={:02X} PSW={:02X} F1={} MB={} T={:02X} timer={:?} IE={} TIE={} P1={:02X} P2={:02X} BUS={:02X}",
+                cpu.pc,
+                cpu.cycles(),
+                cpu.a,
+                cpu.read_psw(),
+                cpu.f1,
+                cpu.mb,
+                cpu.t,
+                cpu.timer,
+                cpu.ie,
+                cpu.tie,
+                cpu.p1,
+                cpu.p2,
+                cpu.bus
+            );
+            let dump = |name: &str, bytes: &[u8]| {
+                for (i, row) in bytes.chunks(16).enumerate() {
+                    let b: Vec<String> = row.iter().map(|b| format!("{b:02X}")).collect();
+                    println!("{name} {:02X}: {}", i * 16, b.join(" "));
+                }
+            };
+            dump("iram", &cpu.ram[..64]);
+            dump("xram", &console.bus.ram);
+            dump("vdc ", &console.bus.vdc.regs);
             Ok(())
         }
         "regs" => {

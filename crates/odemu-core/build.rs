@@ -15,8 +15,11 @@ fn main() {
         }
     };
     assert!(image.bytes.len() <= 0x400, "the BIOS is larger than 1 KB");
-    let mut rom = image.bytes;
-    rom.resize(0x400, 0);
+    // What no line wrote is RET: a routine that is not written yet returns at once.
+    let mut rom: Vec<u8> = (0..0x400)
+        .map(|a| if image.written.get(a) == Some(&true) { image.bytes[a] } else { 0x83 })
+        .collect();
+    rom.truncate(0x400);
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
     std::fs::write(out.join("bios.bin"), &rom).expect("bios.bin");
     let labels: String = image

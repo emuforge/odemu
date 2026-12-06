@@ -25,11 +25,11 @@ pub struct Odyssey2 {
     pub ours: &'static [u8; 1024],
 }
 
-/// The bits of player 1's input, as forge-firmware passes it: the joystick in the low byte, the
-/// keys' bits from bit 8.
+/// The bits of player 1's input, as forge-firmware passes it: the joystick in the low byte, held
+/// on both sticks (games read one or the other), and the keys' bits from bit 8.
 #[must_use]
 pub fn input(bits: u32) -> Input {
-    Input { joysticks: [bits as u8, 0], keys: u64::from(bits >> 8) }
+    Input { joysticks: [bits as u8, bits as u8], keys: u64::from(bits >> 8) }
 }
 
 impl Odyssey2 {
