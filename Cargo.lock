@@ -1630,6 +1630,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "odemu"
+version = "0.1.0"
+dependencies = [
+ "forge-app",
+ "odemu-core",
+]
+
+[[package]]
 name = "odemu-core"
 version = "0.1.0"
 dependencies = [

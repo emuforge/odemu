@@ -168,10 +168,47 @@ impl Console {
     }
 }
 
+impl Console {
+    /// Frames in a second.
+    #[must_use]
+    pub fn frame_rate(&self) -> f64 {
+        let (_, _, lines) = self.settings.video.timing();
+        self.settings.video.line_hz() / lines as f64
+    }
+
+    /// The whole state.
+    pub fn save_state(&mut self) -> Vec<u8> {
+        let mut io = StateIo::save();
+        self.state(&mut io);
+        io.into_bytes()
+    }
+
+    /// Goes on from a state of the same game. One that cannot be used changes nothing.
+    ///
+    /// # Errors
+    /// Why it cannot be used.
+    pub fn load_state(&mut self, state: &[u8]) -> Result<(), String> {
+        if forge_state::check(state)? != [*b"ODCO"] {
+            return Err("this is not a state of this console".into());
+        }
+        let mut loaded = self.clone();
+        let mut io = StateIo::load(state.to_vec());
+        loaded.state(&mut io);
+        if let Some(why) = io.failed() {
+            return Err(why.to_owned());
+        }
+        *self = loaded;
+        Ok(())
+    }
+}
+
 impl Stateful for Console {
+    /// One section, `ODCO`, with the CPU's and the rest's inside it.
     fn state(&mut self, io: &mut StateIo) {
-        self.cpu.state(io);
-        self.bus.state(io);
+        io.section(*b"ODCO", 1, |io, _| {
+            self.cpu.state(io);
+            self.bus.state(io);
+        });
     }
 }
 

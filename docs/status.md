@@ -2,7 +2,22 @@
 
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
-Nothing runs yet.
+- **The machine:** the 8048 (forge's `forge-mcs48`), the 8244's picture (grid, characters, quads,
+  sprites, collisions, drawn up to the beam), its status, timing and interrupts, the cartridge's
+  banks (2, 4 and 8 KB), the RAM and copy mode, the keyboard and the joysticks. Measured against
+  MAME as a closed box with test programs of our own (`docs/hw/vdc.md`); with the developer's own
+  BIOS, games' pictures are the same as MAME's.
+- **Our BIOS** (`docs/hw/bios.md`) has the interrupt's work, the update queue, game select with
+  our own prompt, the joystick, characters and a dozen small routines. Of the 131 files, 14 give
+  the same pictures as the original BIOS at frames 300 and 900 of a scripted run, and 43 are close.
+  Missing: the tunes (ours is silent), printing ($1B0), moving objects ($17C, $16B to $171),
+  $0B0, $3B1, $37F, $089/$08B, $23A and the rest of the list in `docs/hw/bios.md`; and each
+  routine's time is not the original's yet, which games that read the timer see.
+- **The app** runs on forge-app: the joystick on a gamepad or the arrows, the keyboard on the
+  keyboard. One player's controller drives both sticks while player 2 holds nothing, as games
+  read one or the other.
+- **Not there:** sound has not been compared with anything; PAL is untested; The Voice and the
+  chess module.
 
 ## Commandments not kept yet
 
@@ -11,5 +26,5 @@ and what is missing here. Take a row out when a test shows that it is kept.
 
 | | Missing |
 |---|---|
-| 1 to 9 | everything: nothing runs yet |
-| 10 | the base and its license in `ATTRIBUTION.md` |
+| 3 | our BIOS does not run every game yet |
+| all | not checked one by one yet: the lab, libretro, movies and the documentation are to come |

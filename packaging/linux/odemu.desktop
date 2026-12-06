@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=odemu
+Comment=Odyssey² and Videopac emulator
+Exec=odemu %f
+Icon=odemu
+Terminal=false
+Categories=Game;Emulator;

@@ -177,13 +177,10 @@ fn console(game: &[u8], options: &Options) -> Result<Console, String> {
 
 #[cfg(feature = "firmware")]
 fn firmware(path: &str) -> Result<Box<[u8; 1024]>, String> {
-    const KNOWN: [(&str, &str); 1] =
-        [("b2e1955d957a475de2411770452eff4ea19f4cee", "Odyssey² / Videopac G7000 (o2bios)")];
     let data = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    let sha1 = odemu_core::lab::identify(&data);
-    match KNOWN.iter().find(|k| k.0 == sha1) {
-        Some((_, name)) => eprintln!("firmware: {name}"),
-        None => eprintln!("firmware: not a known dump (SHA-1 {sha1}); going on"),
+    match forge_firmware::identify(&data, &compare::KNOWN) {
+        Ok(name) => eprintln!("firmware: {name}"),
+        Err(sha1) => eprintln!("firmware: not a known dump (SHA-1 {sha1}); going on"),
     }
     let bytes: [u8; 1024] = data.try_into().map_err(|_| "the BIOS is 1024 bytes".to_string())?;
     Ok(Box::new(bytes))

@@ -66,6 +66,7 @@ vblank: mov r0,#FRAMES
         org $01C
 vblank_count:
         inc @r0
+        inc r0
         jmp vblank_2
 
 ; ---- $044: the next note of the tune, at R4 (bank 0).
@@ -93,22 +94,26 @@ clear:  call vdc_on
         sel rb1
         jmp display_on
 
-; ---- $11C: display off: bits 5 and 3 of $A0 cleared.
+; ---- $11C: display off: bits 5 and 3 of $A0 cleared, with bank 0's R0; back in bank 1.
         org $11C
 display_off:
+        sel rb0
         mov r0,#VDC_CONTROL
         movx a,@r0
         anl a,#$D7
         movx @r0,a
+        sel rb1
         ret
 
-; ---- $127: display on: bits 5 and 3 of $A0 set.
+; ---- $127: display on: bits 5 and 3 of $A0 set, with bank 0's R0; back in bank 1.
         org $127
 display_on:
+        sel rb0
         mov r0,#VDC_CONTROL
         movx a,@r0
         orl a,#$28
         movx @r0,a
+        sel rb1
         ret
 
 ; ---- $134: port 1 for the 8244, and bit 7 of the flags.
@@ -170,16 +175,69 @@ irq_2:  orl p1,#$10
         movx a,@r0
         jmp CART_VBLANK
 
+        org $265
 vblank_2:
-        mov r1,#FLAGS
+        ; F1 tells the program that a frame has passed (seen: set by the V-blank work).
+        clr f1
+        cpl f1
+        mov a,@r0
+        jb7 .flush
+.tune:  mov r1,#FLAGS
         mov a,@r1
         jb6 .playing
         jmp irq_end
 .playing:
         djnz r3,.wait
+        ; The cartridge's $40A gets the flags, complemented (seen: $BF while a tune plays).
+        cpl a
         jmp CART_NOTE
 .wait:  jmp irq_end
+        ; The update queue: records down from $7F, each a count, an address, and the data under
+        ; them, last first; a count of 0 ends it. The objects are hidden while it is written, and
+        ; the display's bits of $A0 wait in the flags' bits 5 and 3 meanwhile.
+.flush: mov r1,#VDC_CONTROL
+        movx a,@r1
+        anl a,#$28
+        orl a,@r0
+        mov @r0,a
+        movx a,@r1
+        anl a,#$D7
+        movx @r1,a
+        ; Copy mode: reads from the RAM, writes to the 8244.
+        anl p1,#$E7
+        orl p1,#$40
+        mov r0,#$7F
+.record:
+        movx a,@r0
+        jz .flushed
+        mov r2,a
+        dec r0
+        movx a,@r0
+        mov r1,a
+        dec r0
+.byte:  movx a,@r0
+        movx @r1,a
+        inc r1
+        dec r0
+        djnz r2,.byte
+        jmp .record
+.flushed:
+        anl p1,#$BF
+        orl p1,#$10
+        mov r1,#FLAGS
+        mov a,@r1
+        anl a,#$28
+        mov r2,a
+        mov a,@r1
+        anl a,#$57
+        mov @r1,a
+        mov r1,#VDC_CONTROL
+        movx a,@r1
+        orl a,r2
+        movx @r1,a
+        jmp .tune
 
+        org $070
 ; The tune: ours is silence for now, which ends at once.
 note_2: mov r1,#FLAGS
         mov a,@r1
@@ -203,17 +261,10 @@ tune_2: sel rb0
 
         org $23C
 wait_frame_2:
-        sel rb0
-        mov r7,a
-        mov r1,#FRAMES
-        mov a,@r1
-        mov r2,a
-.wait:  mov r1,#FRAMES
-        mov a,@r1
-        xrl a,r2
-        jz .wait
-        mov a,r7
-        retr
+        clr f1
+.wait:  jf1 .done
+        jmp .wait
+.done:  ret
 
         org $1B4
 clear_objects:
@@ -293,7 +344,7 @@ put_char_2:
         clr c
         ret
 
-        org $265
+        org $2CA
 joystick_2:
         in a,p1
         mov r0,a
@@ -407,3 +458,69 @@ select_2:
         jmp CART_START
 
 prompt: db 15, 22, 35, 31, 12, 32, 12, 28, 32, 38, 18
+
+; ---------------------------------------------------------------------------------------------
+; Entries that games use and ours has no routine for yet: each returns at once. They are written
+; here so that the assembler refuses a body that runs into one.
+        org $032
+        ret
+        org $04A
+        ret
+        org $04B
+        ret
+        org $089
+        ret
+        org $08B
+        ret
+        org $098
+        ret
+        org $0B0
+        ret
+        org $0BA
+        ret
+        org $102
+        ret
+        org $106
+        ret
+        org $13D
+        ret
+        org $145
+        ret
+        org $15D
+        ret
+        org $16B
+        ret
+        org $16F
+        ret
+        org $171
+        ret
+        org $17C
+        ret
+        org $197
+        ret
+        org $1FC
+        ret
+        org $22E
+        ret
+        org $23A
+        ret
+        org $261
+        ret
+        org $263
+        ret
+        org $2C8
+        ret
+        org $37F
+        ret
+        org $383
+        ret
+        org $387
+        ret
+        org $38B
+        ret
+        org $3B1
+        ret
+        org $3CF
+        ret
+        org $3DD
+        ret
