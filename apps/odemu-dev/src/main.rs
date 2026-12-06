@@ -2,6 +2,9 @@
 //! game asks of the BIOS. It only reads games (`docs/development.md`).
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "firmware")]
+mod compare;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
@@ -22,6 +25,12 @@ usage: odemu-dev COMMAND GAME [options]
            it reads as data (MOVP3). --calls N prints the first N in the order that they came
   taps     each MOVX of the frames from --from (default: only the last): what, the time since the frame before ended, in lines,
            and the cartridge's instruction (one in the BIOS is shown only as bios)
+  compare  only in a build with the `firmware` feature, and with --firmware: runs the game with
+           the dump's BIOS, and at each call from the game runs the same call with ours from the
+           same state, and says where they differ: registers, return, the CPU's RAM, the RAM, the
+           8244. Values that could be the BIOS's own bytes are never shown. --calls N prints the
+           first N calls that differed (--only ADDR: of that address), and --watch MEMORY:ADDR
+           (iram, xram, vdc) the 8 bytes there before each, and after it on each side
   regs     the 8244's registers after the frames, as hexadecimal
   charset  `odemu-dev charset FILE`: writes our character set as the 8244's 512 bytes, for a
            reference emulator that needs a file in the chip's place
@@ -49,6 +58,8 @@ struct Options {
     firmware: Option<String>,
     calls: usize,
     from: Option<usize>,
+    only: Option<u32>,
+    watch: Option<(String, u32)>,
 }
 
 fn parse_holds(text: &str) -> Result<Vec<(usize, usize, Input)>, String> {
@@ -105,6 +116,8 @@ fn parse(args: &[String]) -> Result<Options, String> {
         firmware: None,
         calls: 0,
         from: None,
+        only: None,
+        watch: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -119,6 +132,20 @@ fn parse(args: &[String]) -> Result<Options, String> {
             }
             "--out" => o.out = Some(value()?),
             "--hold" => o.holds.extend(parse_holds(&value()?)?),
+            "--only" => {
+                o.only = Some(
+                    u32::from_str_radix(value()?.trim_start_matches('$'), 16)
+                        .map_err(|_| "--only ADDR")?,
+                )
+            }
+            "--watch" => {
+                let v = value()?;
+                let (memory, at) = v.split_once(':').ok_or("--watch MEMORY:ADDR")?;
+                o.watch = Some((
+                    memory.to_string(),
+                    u32::from_str_radix(at, 16).map_err(|_| "--watch MEMORY:ADDR")?,
+                ));
+            }
             "--from" => o.from = Some(value()?.parse().map_err(|_| "--from N")?),
             "--calls" => o.calls = value()?.parse().map_err(|_| "--calls N")?,
             "--firmware" => o.firmware = Some(value()?),
@@ -399,6 +426,29 @@ fn main() -> ExitCode {
                     );
                 }
             }
+            Ok(())
+        }
+        #[cfg(feature = "firmware")]
+        "compare" => {
+            if options.firmware.is_none() {
+                eprintln!("compare needs --firmware");
+                return ExitCode::FAILURE;
+            }
+            let firmware_options = forge_firmware::Options {
+                frames: options.frames,
+                detail: options.calls,
+                only: options.only,
+                watch: options.watch.clone(),
+                digits: 3,
+                ..forge_firmware::Options::default()
+            };
+            let mut machine = compare::Odyssey2 { console, ours: odemu_core::BIOS };
+            let input = |frame: usize| {
+                let i = held(&options, frame);
+                u32::from(i.joysticks[0]) | (i.keys as u32) << 8
+            };
+            let report = forge_firmware::compare(&mut machine, &input, &firmware_options);
+            print!("{}", report.text());
             Ok(())
         }
         "regs" => {

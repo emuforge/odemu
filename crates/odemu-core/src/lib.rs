@@ -118,6 +118,31 @@ impl Console {
         self.bus.vdc.take_frame();
     }
 
+    /// For developers: starts a frame with what the player holds, and gives the CPU cycle at which
+    /// it ends. [`Console::step`] then runs it, and [`Console::end_frame`] ends it; together they do
+    /// what [`Console::run_frame`] does.
+    pub fn begin_frame(&mut self, input: Input) -> u64 {
+        self.bus.vdc.sound.clear();
+        self.bus.input = input;
+        self.bus.vdc.next_frame_end().div_ceil(self.bus.ticks())
+    }
+
+    /// For developers: one instruction, or an interrupt's entry. True when an interrupt was taken.
+    pub fn step(&mut self) -> bool {
+        self.cpu.step(&mut self.bus)
+    }
+
+    /// For developers: catches the chips up at the end of a frame.
+    pub fn end_frame(&mut self) {
+        self.bus.vdc.run_to(self.cpu.cycles() * self.bus.ticks());
+        self.bus.vdc.take_frame();
+    }
+
+    /// For developers: puts another BIOS in the CPU's ROM.
+    pub fn set_bios(&mut self, bios: &[u8; 1024]) {
+        self.bus.bios.copy_from_slice(bios);
+    }
+
     /// The picture, as colour numbers ([`palette`]), [`WIDTH`] by [`HEIGHT`].
     #[must_use]
     pub fn picture(&self) -> &[u8] {

@@ -339,8 +339,10 @@ impl Vdc {
             // The objects cannot be written while they are shown (Dan Boris, 4.0 and 4.6).
             0x00..=0x9F if control & control::FOREGROUND != 0 => return,
             0xC0..=0xFF if control & control::GRID != 0 => return,
+            // Each write with bit 1 set latches the beam's position again (K.C. Munchkin writes it
+            // again and again, and waits for the position to change).
             0xA0 => {
-                if value & control::LATCH != 0 && control & control::LATCH == 0 {
+                if value & control::LATCH != 0 {
                     self.latched = self.beam();
                 }
             }

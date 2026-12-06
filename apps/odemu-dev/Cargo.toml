@@ -16,7 +16,7 @@ workspace = true
 # For developers only, off by default and in no build that is published: `--firmware` runs a dump
 # of the developer's own console's BIOS in place of ours, and `compare` watches it at its boundary
 # (docs/development.md, "Watching the original"; the harness's guides/firmware.md).
-firmware = []
+firmware = ["dep:forge-firmware"]
 
 [dependencies]
 # For reading a game from a file or a .zip.
@@ -24,3 +24,5 @@ forge-app = { path = "../../../forge/crates/forge-app" }
 odemu-core = { path = "../../crates/odemu-core" }
 forge-mcs48.workspace = true
 forge-state.workspace = true
+# Only with the `firmware` feature.
+forge-firmware = { path = "../../../forge/crates/forge-firmware", optional = true }

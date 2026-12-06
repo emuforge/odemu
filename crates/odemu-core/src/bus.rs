@@ -146,6 +146,15 @@ impl forge_mcs48::Bus for Bus {
         }
     }
 
+    fn program_data(&mut self, address: u16, at: u64) -> u8 {
+        if address < 0x400
+            && let Some(reads) = self.bios_reads.as_mut()
+        {
+            reads.push(address);
+        }
+        self.program(address, at)
+    }
+
     fn read_external(&mut self, address: u8, at: u64) -> u8 {
         let value = self.read_external_now(address, at);
         if let Some(log) = self.accesses.as_mut() {
