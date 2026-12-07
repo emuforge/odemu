@@ -8,3 +8,4 @@ are for people who build it and work on it.
 - [Architecture](architecture.md): how it is put together, and how its parts talk to each other
 - [The hardware](hw/README.md): a page for each part of the console
 - [Development](development.md): how to build, check and test it
+- [How it was made](how-it-was-made.md): who decided what, the sources, and how the BIOS was found

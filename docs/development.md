@@ -32,10 +32,10 @@ odemu-dev compare GAME --firmware DUMP --frames 2400
 Over many games, forge's `tools/firmware.py` ranks the routines by how many games ours changes.
 
 `odemu-dev notes GAME --vary R2 --values 18,1C,...` stops where the game first jumps to the BIOS's
-note routine and tries it with each value: what the 8244 then sounds like (silent, noise, or a
-tone's period in bits), its rate and volume, and how long the note lasts. Give only values that
-games are seen to pass (`odemu-dev bios GAME --calls N`). A tone's bits are shown (`--shape`) only
-for our BIOS, as the dump's can be its own bytes.
+note routine and tries it with each value: what the 8244 then sounds like, listened to a bit at a
+time, the registers that make that sound, and how long the note lasts. Give only values that games
+are seen to pass (`odemu-dev bios GAME --calls N`). `tools/sound-area.py` makes the BIOS's page of
+sounds and tunes from two such lists; its first lines say how.
 
 ## The sound
 

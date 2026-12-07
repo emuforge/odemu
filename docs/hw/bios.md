@@ -58,11 +58,41 @@ Found with `odemu-dev bios GAME --calls N` and `handoff`, over the library (131 
 Most games' sound is the BIOS's: 93 of the 131 start its tunes ($1A2), and 67 play single sounds
 through $04B, from frames 1 to 1500 of a scripted run (`odemu-dev bios`).
 
-- **$04B** is jumped to from the cartridge's $40A work, in the interrupt, register bank 0. It
-  writes $AA, $A7, $A8, $A9 and $AA again, and takes the sound from R2: a place in a 256-byte area
-  of the BIOS that holds sounds, four bytes each, for the four writes (seen with `odemu-dev notes
-  --vary R2`). A and the other registers change nothing. The games pass 113 different places, many of them not multiples
-  of 4. Ours does nothing yet.
+**The page of sounds and tunes ($300-$3FF).** A sound is four bytes from its place on: $A7, $A8, $A9
+and $AA. A tune is commands from its place on, each one or two bytes:
+
+| Command | Second byte | What it does |
+|---|---|---|
+| $00-$0F | | the tune ends (bit 6 of the flags cleared); the sound goes on as it is |
+| $10-$1F | a place | the tune goes on at the place |
+| $20-$3F | | a rest: $AA = 0, for the low 5 bits' frames |
+| $40-$7F | a value | $AA = the value, for the low 6 bits' frames |
+| $80-$FF | a place | the sound at the place, for the low 7 bits' frames |
+
+**The routines**, all with register bank 0 (seen with `odemu-dev notes`, which tries each value that
+games pass, and listens to the 8244 afterwards):
+
+- **$1A2** starts the tune at A: R4 = A, R3 = 1, bit 6 of the flags, interrupts on.
+- **The V-blank work ($01A)** counts R3 down while bit 6 is set, and at 0 jumps to the cartridge's
+  $40A with the flags complemented in A. **$032** does the same for a game that runs its own interrupt,
+  and returns. R3 = 0 counts down to 255 first.
+- **$044** is where the cartridge's $40A usually goes: the command at R4 to R1, the next byte to R2,
+  R4 on by one, and then $04B. **$04A** is $04B with R2 = A.
+- **$04B** plays the command in R1 with R2 as its second byte, puts its frames in R3, moves R4 on by one
+  more when it has a second byte, and ends the interrupt.
+- **Game select** starts the tune at $4A while it waits, and the tune at $56 (a beep) when a key is
+  pressed. The cartridge then starts with the key in bank 0's R7 as well as in A and bank 1's R1.
+
+**How the page was found.** With a dump of a developer's own console, `odemu-dev notes GAME --vary R2
+--values ...` played each place that games pass to $04B, and `--only 044 --vary R4` each place of a tune
+that games reach; each time the tool listened to the 8244 and wrote down what it heard and the
+registers that make that sound. `tools/sound-area.py` put the two lists together into the page, where
+every byte agreed with every place that it is heard in (217 bytes are heard; bit 6 of $AA, the noise's
+$A7 and what silent places hold are not). The commands for repeating it are at the top of the script.
+Places that cover our entries at $37F-$390, $3B1, $3CF, $3DD and $3EA sound different.
+
+**What differs from the original.** Our $04B takes a few more cycles, so a fast sound starts one bit
+(0.25 ms) later. R1 holds the command afterwards.
 
 ### The update queue
 

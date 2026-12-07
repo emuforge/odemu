@@ -37,11 +37,11 @@ usage: odemu-dev COMMAND GAME [options]
            and the 8244's registers; with --only ADDR, when the CPU first reaches ADDR
   notes    the BIOS's note routine (--only, default $04B) with each A in --values (hexadecimal, with
            commas: only values that games are seen to pass), from the first time the game jumps or
-           calls there: the sound that the 8244 then makes (silent, noise, or a tone
-           its period in bits and how many are high), its rate and volume, and R3, R4 (bank 0) and the flags at $3F after it.
-           Measured from the sound, never from the bytes written; with --firmware the dump's,
+           calls there: what the 8244 then plays, listened to a bit at a time (silent, noise, or a
+           tone and its shape), its rate and volume, the registers that make it in our 8244, and
+           R3, R4 (bank 0) and the flags at $3F after the call. With --firmware the dump's routine,
            without it ours. --vary R0 to R7 puts the value in that register of the bank in use
-           instead of A. --shape shows a tone's bits, only with our BIOS
+           instead of A, and --set R1=25 (again for more) sets a register, or 3F=01 the CPU's RAM, for every value
   regs     the 8244's registers after the frames, as hexadecimal
   charset  `odemu-dev charset FILE`: writes our character set as the 8244's 512 bytes, for a
            reference emulator that needs a file in the chip's place
@@ -73,7 +73,7 @@ struct Options {
     watch: Option<(String, u32)>,
     vary: Option<u8>,
     values: Vec<u8>,
-    shape: bool,
+    set: Vec<(u8, u8)>,
 }
 
 fn parse_holds(text: &str) -> Result<Vec<(usize, usize, Input)>, String> {
@@ -134,7 +134,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         watch: None,
         vary: None,
         values: Vec::new(),
-        shape: false,
+        set: Vec::new(),
     };
     let mut i = 0;
     while i < args.len() {
@@ -155,7 +155,17 @@ fn parse(args: &[String]) -> Result<Options, String> {
                     .collect::<Result<_, _>>()
                     .map_err(|_| "--values XX,YY (hexadecimal)")?
             }
-            "--shape" => o.shape = true,
+            "--set" => {
+                let v = value()?;
+                let (r, x) = v.split_once('=').ok_or("--set R1=25")?;
+                // R0 to R7, or an address of the CPU's RAM in hexadecimal (as 0x80 and up).
+                let r = match r.strip_prefix('R') {
+                    Some(n) => n.parse().ok().filter(|&n: &u8| n < 8),
+                    None => u8::from_str_radix(r, 16).ok().filter(|&a| a < 0x80).map(|a| a | 0x80),
+                }
+                .ok_or("--set R0 to R7, or an address of the CPU's RAM")?;
+                o.set.push((r, u8::from_str_radix(x, 16).map_err(|_| "--set R1=25")?));
+            }
             "--vary" => {
                 let v = value()?;
                 o.vary = match v.as_str() {
@@ -577,20 +587,25 @@ fn main() -> ExitCode {
                 console.step();
             }
             println!("${at:03X} first reached in frame {frame}");
+            for &(r, x) in &options.set {
+                let at = if r & 0x80 != 0 {
+                    usize::from(r & 0x7F)
+                } else {
+                    console.cpu.register_address(r)
+                };
+                console.cpu.ram[at] = x;
+            }
             if options.values.is_empty() {
                 eprintln!("notes needs --values: the values that games are seen to pass");
                 return ExitCode::FAILURE;
             }
-            if options.shape && options.firmware.is_some() {
-                eprintln!("--shape is only for our BIOS: the dump's shapes can be its own bytes");
-                return ExitCode::FAILURE;
-            }
             for &value in &options.values {
-                let n = notes::note(&console, value, options.vary, options.shape);
+                let n = notes::note(&console, value, options.vary);
                 let cycles =
                     n.cycles.map_or("did not return".to_string(), |c| format!("{c} cycles"));
+                let [aa, a7, a8, a9] = n.registers;
                 println!(
-                    "A={value:02X}: {:54} R3={:02X} R4={:02X} $3F={:02X} wrote {:5} {cycles}",
+                    "{value:02X}: {:58} = {aa:02X} {a7:02X} {a8:02X} {a9:02X}  R3={:02X} R4={:02X} $3F={:02X} wrote {:5} {cycles}",
                     n.sound, n.r3, n.r4, n.flags, n.wrote
                 );
             }

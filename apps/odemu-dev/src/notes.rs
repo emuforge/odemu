@@ -1,95 +1,121 @@
-//! `odemu-dev notes`: what the BIOS's note routine does with each value of A, measured from the
-//! sound that the 8244 then makes, never from the bytes that the BIOS writes.
+//! `odemu-dev notes`: what the BIOS's note routine does with each value that games pass, found by
+//! listening to the 8244 afterwards.
 //!
-//! The game runs (with --hold's keys) until the CPU first reaches the routine (--only, $04B by
-//! default). From that state, for each A from 0 to 255: the sound is turned off, the routine runs
-//! until the CPU is back in the cartridge, and the 8244's sound alone is then played on for 16
-//! times its register's length. What is printed is what that sound is (silent, noise, or a tone
-//! of so many bits, with its shape), its rate and volume, and what the call left in the BIOS's
-//! registers that games see: R3 (the note's frames) and R4 (the place in the tune) of bank 0, and
-//! the flags at $3F. With --firmware the routine is the dump's, without it ours: the two lists
-//! should be the same.
+//! The game runs (with --hold's keys) until it first jumps or calls to the routine (--only, $04B
+//! by default). From that state, for each value: the sound is turned off, the value goes into A
+//! (or the register that --vary names), the routine runs until the CPU is back in the cartridge,
+//! (the register is set to F0 CC AA and the sound off first, so that a call that writes only
+//! $AA is heard too), and the 8244's sound alone is then played on and listened to, a bit at a time from the next
+//! bit of its clock. What is printed is what was heard (silent, noise, or a tone of so many bits
+//! and its shape), its rate and volume, the register and control that make that sound in our
+//! 8244, and what the call left in the BIOS's registers that games see: R3 (the note's frames) and
+//! R4 (the place in the tune) of bank 0, and the flags at $3F. With --firmware the routine is the
+//! dump's, without it ours: the two lists should be the same.
 //!
-//! A tone's shape (its bits) is shown only with --shape and only for our BIOS: from the dump's, a
-//! shape can be the original's own bytes, which are never shown (the harness's
-//! guides/firmware.md). Try only values that games are seen to pass (`odemu-dev bios`): others
-//! make the routine read what is not meant as a sound.
+//! Try only values that games are seen to pass (`odemu-dev bios`): others make the routine play
+//! what was never meant as a sound.
 
 use odemu_core::Console;
 
-/// Lines of sound that are measured: 16 times the 24 bits at the slow rate.
-const LINES: usize = 24 * 16 * 16;
+/// Bits that are listened to.
+const BITS: usize = 72;
 
 /// What one call did.
 pub struct Note {
-    /// What the sound is.
+    /// What was heard.
     pub sound: String,
+    /// $AA, $A7, $A8 and $A9 that make that sound in our 8244 (all 0 when silent).
+    pub registers: [u8; 4],
     /// R3, R4 of bank 0 and the flags, after the call.
     pub r3: u8,
     pub r4: u8,
     pub flags: u8,
     /// Which of $A7-$AA the call wrote, as letters (7, 8, 9, A), in order.
     pub wrote: String,
-    /// Machine cycles until it was back in the cartridge, or None.
+    /// Machine cycles until it was back in the cartridge or out of its interrupt, or None.
     pub cycles: Option<u64>,
 }
 
-/// The sound of `samples`, one a line: what it is.
-fn describe(samples: &[i16], show_shape: bool) -> String {
+/// Listens to `console`'s 8244 from now on: what it plays, and the registers that make it.
+fn listen(console: &Console) -> (String, [u8; 4]) {
+    let mut sound = console.bus.vdc.sound.clone();
+    let phase = usize::from(sound.lines_into_bit());
+    sound.clear();
+    for _ in 0..BITS * 16 + 32 {
+        sound.line();
+    }
+    let samples = &sound.samples;
     let max = samples.iter().copied().max().unwrap_or(0);
     if max <= 0 {
-        return "silent".to_string();
+        return ("silent".to_string(), [0; 4]);
     }
-    // The bit's length: the shortest run of one level, which is 4 or 16 lines.
+    let volume = (max / 1500) as u8;
+    // The bit's length: the shortest whole run of one level (not the first, which may have begun
+    // before), 4 or 16 lines.
     let mut shortest = usize::MAX;
-    let mut run = 1;
+    let mut run = 0;
+    let mut whole = false;
     for pair in samples.windows(2) {
-        if pair[0] == pair[1] {
-            run += 1;
-        } else {
-            shortest = shortest.min(run);
-            run = 1;
-        }
-    }
-    if shortest == usize::MAX {
-        return format!("steady, volume {}", max / 1500);
-    }
-    let bit = if shortest < 16 { 4 } else { 16 };
-    let rate = if bit == 4 { "fast" } else { "slow" };
-    // One sample a bit, from the middle of each, after the first edge.
-    let first = samples.iter().position(|&s| s != samples[0]).unwrap_or(0);
-    let bits: Vec<bool> =
-        (first + bit / 2..samples.len()).step_by(bit).map(|i| samples[i] > 0).collect();
-    let period = (1..=24).find(|&p| (p..bits.len()).all(|i| bits[i] == bits[i - p]));
-    match period {
-        Some(p) => {
-            // Its shape: the turn of one period that is smallest when read as a number.
-            let one: Vec<bool> = bits[..p].to_vec();
-            let shape = (0..p)
-                .map(|r| {
-                    (0..p).map(|i| if one[(i + r) % p] { '1' } else { '0' }).collect::<String>()
-                })
-                .min()
-                .unwrap_or_default();
-            if show_shape {
-                format!("tone {p:2} bits {shape:24} {rate}, volume {}", max / 1500)
-            } else {
-                format!(
-                    "tone {p:2} bits, {} high, {rate}, volume {}",
-                    shape.matches('1').count(),
-                    max / 1500
-                )
+        run += 1;
+        if pair[0] != pair[1] {
+            if whole {
+                shortest = shortest.min(run);
             }
+            whole = true;
+            run = 0;
         }
-        None => format!("noise {rate}, volume {}", max / 1500),
     }
+    // A run of 16 lines can be 4 bits at the fast rate or 1 at the slow one: the service flag,
+    // every 24 bits, tells them apart (96 lines or 384).
+    let mut timer = console.bus.vdc.sound.clone();
+    timer.status_read();
+    let mut flags = Vec::new();
+    for line in 0..1000 {
+        timer.line();
+        if timer.needs_service() {
+            flags.push(line);
+            timer.status_read();
+        }
+    }
+    let fast = flags.windows(2).next().is_some_and(|w| w[1] - w[0] < 200);
+    let length: usize = if shortest < 16 || fast { 4 } else { 16 };
+    // The first new bit is heard on the line where the count reaches the length.
+    let first = length.saturating_sub(phase).max(1) - 1;
+    let heard: Vec<bool> =
+        (0..BITS).map(|k| samples[first + k * length + length / 2] > 0).collect();
+    let fast = length == 4;
+    let rate = if fast { "fast" } else { "slow" };
+    let text = |bits: &[bool]| bits.iter().map(|&b| if b { '1' } else { '0' }).collect::<String>();
+    let period = [1, 2, 3, 4, 6, 8, 12, 24]
+        .into_iter()
+        .find(|&p| (p..BITS).all(|i| heard[i] == heard[i - p]));
+    let (kind, register, noise) = match period {
+        Some(p) => (format!("tone {p:2} bits {:24}", text(&heard[..p])), &heard[..24], false),
+        None => (format!("noise from {:16}        ", text(&heard[..16])), &heard[..16], true),
+    };
+    let value = register.iter().enumerate().fold(0u32, |v, (i, &b)| v | u32::from(b) << i);
+    let control = 0x80 | u8::from(noise) << 4 | u8::from(fast) << 5 | volume;
+    let registers = [control, (value >> 16) as u8, (value >> 8) as u8, value as u8];
+    (format!("{kind} {rate}, volume {volume:2}"), registers)
 }
 
 /// Runs the routine at the CPU's place with A (or `register` of the bank in use) = `value`,
 /// from `start`.
-pub fn note(start: &Console, value: u8, register: Option<u8>, show_shape: bool) -> Note {
+pub fn note(start: &Console, value: u8, register: Option<u8>) -> Note {
     let mut console = start.clone();
+    // The 8244 runs behind the CPU until something reads or writes it: bring it up to now
+    // (a read of the 8244's colour register, which changes nothing).
+    let now = console.cpu.cycles();
+    forge_mcs48::Bus::read_external(&mut console.bus, 0xA3, now);
+    // A known register, so that a call that writes only $AA is heard, tone or noise, and at
+    // which rate: F0 CC AA, off.
+    for (a, v) in [(0xA7, 0xF0), (0xA8, 0xCC), (0xA9, 0xAA)] {
+        console.bus.vdc.sound.write(a, v);
+    }
     console.bus.vdc.sound.write(0xAA, 0);
+    // The call takes less than 4 lines: started at the beginning of a bit, the register does not
+    // move while it is written, and the first bit heard afterwards is its bit 0.
+    console.bus.vdc.sound.restart_bit();
     match register {
         Some(r) => {
             let at = console.cpu.register_address(r);
@@ -100,9 +126,11 @@ pub fn note(start: &Console, value: u8, register: Option<u8>, show_shape: bool) 
     console.bus.accesses = Some(Vec::new());
     let from = console.cpu.cycles();
     let mut cycles = None;
+    let in_interrupt = console.cpu.in_interrupt;
     while console.cpu.cycles() - from < 50_000 {
         console.step();
-        if console.cpu.pc >= 0x400 {
+        // Back in the cartridge, or out of the interrupt that it was called in (RETR).
+        if console.cpu.pc >= 0x400 || (in_interrupt && !console.cpu.in_interrupt) {
             cycles = Some(console.cpu.cycles() - from);
             break;
         }
@@ -113,7 +141,10 @@ pub fn note(start: &Console, value: u8, register: Option<u8>, show_shape: bool) 
         .take()
         .unwrap_or_default()
         .iter()
-        .filter(|a| a.1 && (0xA7..=0xAA).contains(&a.2) && a.4 & 0x08 == 0)
+        .filter(|a| {
+            a.1 && (0xA7..=0xAA).contains(&a.2)
+                && !matches!(odemu_core::bus::target_name(a.4), "ram" | "none")
+        })
         .map(|a| match a.2 {
             0xA7 => '7',
             0xA8 => '8',
@@ -121,13 +152,10 @@ pub fn note(start: &Console, value: u8, register: Option<u8>, show_shape: bool) 
             _ => 'A',
         })
         .collect();
-    let mut sound = console.bus.vdc.sound.clone();
-    sound.clear();
-    for _ in 0..LINES {
-        sound.line();
-    }
+    let (sound, registers) = listen(&console);
     Note {
-        sound: describe(&sound.samples, show_shape),
+        sound,
+        registers,
         r3: console.cpu.ram[3],
         r4: console.cpu.ram[4],
         flags: console.cpu.ram[0x3F],

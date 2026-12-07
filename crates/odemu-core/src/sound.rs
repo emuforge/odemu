@@ -66,6 +66,19 @@ impl Sound {
         self.service
     }
 
+    /// For developers' measurements: the lines played of the current bit, so that a tool can
+    /// tell where the next bit begins.
+    #[must_use]
+    pub fn lines_into_bit(&self) -> u8 {
+        self.lines
+    }
+
+    /// For developers' measurements: starts the current bit again, so that nothing moves for the
+    /// next 4 lines.
+    pub fn restart_bit(&mut self) {
+        self.lines = 0;
+    }
+
     /// A read of the status register.
     pub fn status_read(&mut self) {
         self.service = false;

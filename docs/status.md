@@ -10,7 +10,7 @@ What works today, and what does not. `ROADMAP.md` says what comes next.
 - **Our BIOS** (`docs/hw/bios.md`) has the interrupt's work, the update queue, game select with
   our own prompt, the joystick, characters and a dozen small routines. Of the 131 files, 14 give
   the same pictures as the original BIOS at frames 300 and 900 of a scripted run, and 43 are close.
-  Missing: the tunes (ours is silent), printing ($1B0), moving objects ($17C, $16B to $171),
+  Its tunes and sounds are the original's, as heard (`docs/how-it-was-made.md`). Missing: printing ($1B0), moving objects ($17C, $16B to $171),
   $0B0, $3B1, $37F, $089/$08B, $23A and the rest of the list in `docs/hw/bios.md`; and each
   routine's time is not the original's yet, which games that read the timer see.
 - **The app** runs on forge-app: the joystick on a gamepad or the arrows, the keyboard on the
@@ -18,7 +18,8 @@ What works today, and what does not. `ROADMAP.md` says what comes next.
   read one or the other.
 - **Sound:** the 8244's sound plays the same bits as MAME's in our test programs
   (`docs/hw/sound.md`), and with the developer's own BIOS, Super Cobra's sound has the same shape
-  as in MAME. With our BIOS, the tunes are silent: most games' sound is the BIOS's tunes.
+  as in MAME. With our BIOS, the tunes and sounds are the original's as heard: Super Cobra's sound
+  is the same as with the developer's BIOS where the game does the same.
 - **Not there:** PAL is untested; The Voice and the chess module.
 
 ## Commandments not kept yet
