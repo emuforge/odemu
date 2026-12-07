@@ -240,7 +240,7 @@ impl Vdc {
 
     fn end_line(&mut self) {
         self.drawn = 0;
-        self.sound.line(self.video);
+        self.sound.line();
         self.line += 1;
         if self.line == self.frame_lines() {
             self.line = 0;
@@ -318,8 +318,11 @@ impl Vdc {
                 // round from Dan Boris's 4.7, as measured in MAME (`tools/probe`, status).
                 let status = u8::from(self.in_hblank(self.now))
                     | (u8::from(self.regs[0xA0] & control::LATCH != 0) << 1)
-                    | (u8::from(self.sound.needs_service()) << 2)
+                    | (u8::from(
+                        self.regs[0xA0] & control::SOUND_IRQ != 0 && self.sound.needs_service(),
+                    ) << 2)
                     | (u8::from(self.vblank_flag) << 3);
+                self.sound.status_read();
                 self.vblank_flag = false;
                 self.hblank_flag = false;
                 status

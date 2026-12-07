@@ -16,8 +16,10 @@ What works today, and what does not. `ROADMAP.md` says what comes next.
 - **The app** runs on forge-app: the joystick on a gamepad or the arrows, the keyboard on the
   keyboard. One player's controller drives both sticks while player 2 holds nothing, as games
   read one or the other.
-- **Not there:** sound has not been compared with anything; PAL is untested; The Voice and the
-  chess module.
+- **Sound:** the 8244's sound plays the same bits as MAME's in our test programs
+  (`docs/hw/sound.md`), and with the developer's own BIOS, Super Cobra's sound has the same shape
+  as in MAME. With our BIOS, the tunes are silent: most games' sound is the BIOS's tunes.
+- **Not there:** PAL is untested; The Voice and the chess module.
 
 ## Commandments not kept yet
 

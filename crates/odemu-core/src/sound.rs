@@ -1,15 +1,25 @@
 //! The 8244's sound: a 24-bit shift register that is played a bit at a time, at one of two
-//! rates, with a volume, and noise (Dan Boris, 4.10).
+//! rates, with a volume, and noise (Dan Boris, 4.10; `docs/hw/sound.md` says what was measured).
 //!
-//! What is a guess, as no document read gives it: the rates come from the line (a quarter and a
-//! sixteenth of the line rate, which on NTSC are Dan Boris's 3933 Hz and 983 Hz); the register
-//! is played from bit 0 of $A9 up to bit 7 of $A7; the noise is a 15-bit generator that replaces
-//! the register's bit while it is on; and "needs service" is set when all 24 bits have been
-//! played, and cleared by a write to the register.
+//! Measured in MAME with test programs of our own (`docs/hw/sound.md`):
+//! - The register is played from bit 0 of $A9 up to bit 7 of $A7.
+//! - A bit lasts 16 of MAME's lines (983.4 Hz on NTSC, 972.3 Hz on PAL), and 4 at the fast rate,
+//!   as Dan Boris's 983 Hz and 3933 Hz say: here 16 and 4 of our lines. MAME's lines are a little
+//!   shorter than ours on NTSC (455 dots, ours 456) and longer on PAL (`docs/hw/sound.md`).
+//! - The register goes round all the time, and is heard only while the sound is on.
+//! - Every 24 bits the register "needs service", with the sound on or off and whatever was
+//!   written to it: writing does not start the count again. The status register's bit 2 shows it
+//!   only while $A0's bit 2 is set, and reading the status register clears it.
+//! - Noise: the register's low 16 bits become a generator, bit 15 taking bit 0 xor bit 5 as they
+//!   move down (x^16 + x^5 + 1); the high 8 bits are not played. A register of 0 is silent.
+//! - The volume is linear, 0 to 15.
+//!
+//! - $AA's bit 6 changes nothing: the register goes round either way. Dan Boris's document says
+//!   that with it clear the register is played once and the sound stops; played that way, Super
+//!   Cobra's engine stops after the first explosion and its explosions are cut short, while it
+//!   sounds the same as in MAME when the bit does nothing (`docs/hw/sound.md`).
 
 use forge_state::{StateIo, Stateful};
-
-use crate::vdc::Video;
 
 /// The bits of $AA.
 pub mod bits {
@@ -19,39 +29,29 @@ pub mod bits {
     pub const NOISE: u8 = 0x10;
     /// The faster rate.
     pub const FAST: u8 = 0x20;
-    /// The register is played again and again.
+    /// "Recirculation" in Dan Boris's document: with it clear, the register would be played once.
+    /// Nothing that it does was seen: the register is played again and again either way.
     pub const LOOP: u8 = 0x40;
     /// Sound on.
     pub const ON: u8 = 0x80;
 }
 
+/// The loudest sample, at volume 15.
+const FULL: i32 = 15 * 1500;
+
 /// The sound part of the chip, and what it played.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Sound {
     shift: u32,
     control: u8,
+    /// Lines into the current bit.
     lines: u8,
+    /// Bits played since the last service, 0 to 23.
     played: u8,
     service: bool,
-    noise: u16,
     bit: bool,
     /// The samples since the last [`Sound::clear`], one a line.
     pub samples: Vec<i16>,
-}
-
-impl Default for Sound {
-    fn default() -> Self {
-        Self {
-            shift: 0,
-            control: 0,
-            lines: 0,
-            played: 0,
-            service: false,
-            noise: 1,
-            bit: false,
-            samples: Vec::new(),
-        }
-    }
 }
 
 impl Sound {
@@ -60,10 +60,15 @@ impl Sound {
         self.samples.clear();
     }
 
-    /// Whether all 24 bits have been played.
+    /// Whether 24 bits have gone by since the last time the status register was read.
     #[must_use]
     pub fn needs_service(&self) -> bool {
         self.service
+    }
+
+    /// A read of the status register.
+    pub fn status_read(&mut self) {
+        self.service = false;
     }
 
     /// A write of $A7 to $AA.
@@ -72,41 +77,42 @@ impl Sound {
             0xA7 => self.shift = (self.shift & 0x00_FFFF) | u32::from(value) << 16,
             0xA8 => self.shift = (self.shift & 0xFF_00FF) | u32::from(value) << 8,
             0xA9 => self.shift = (self.shift & 0xFF_FF00) | u32::from(value),
-            _ => {
-                self.control = value;
-                return;
-            }
+            _ => self.control = value,
         }
-        self.played = 0;
-        self.service = false;
     }
 
-    /// One line: maybe a bit is played, and a sample is made.
-    pub fn line(&mut self, _video: Video) {
-        if self.control & bits::ON != 0 {
-            self.lines += 1;
-            let period = if self.control & bits::FAST != 0 { 4 } else { 16 };
-            if self.lines >= period {
-                self.lines = 0;
-                let out = self.shift & 1 != 0;
-                self.shift >>= 1;
-                if self.control & bits::LOOP != 0 && out {
-                    self.shift |= 1 << 23;
-                }
-                self.played += 1;
-                if self.played == 24 {
-                    self.played = 0;
-                    self.service = true;
-                }
-                let feedback = (self.noise ^ (self.noise >> 1)) & 1;
-                self.noise = (self.noise >> 1) | (feedback << 14);
-                self.bit = if self.control & bits::NOISE != 0 { self.noise & 1 != 0 } else { out };
-            }
-        } else {
-            self.bit = false;
+    /// One bit's time: the register moves down by one.
+    fn step(&mut self) {
+        self.played += 1;
+        if self.played == 24 {
+            self.played = 0;
+            self.service = true;
         }
-        let level = if self.bit { i16::from(self.control & bits::VOLUME) * 1500 } else { 0 };
-        self.samples.push(level);
+        let out = self.shift & 1;
+        if self.control & bits::NOISE != 0 {
+            let low = self.shift & 0xFFFF;
+            self.shift = (self.shift & 0xFF_0000) | (low >> 1) | (out ^ (low >> 5) & 1) << 15;
+        } else {
+            self.shift = (self.shift >> 1) | out << 23;
+        }
+        self.bit = out != 0 && self.control & bits::ON != 0;
+    }
+
+    /// One line: a bit is played after every 16 lines (4 at the faster rate), and a sample is
+    /// made.
+    pub fn line(&mut self) {
+        self.lines += 1;
+        let period = if self.control & bits::FAST != 0 { 4 } else { 16 };
+        if self.lines >= period {
+            self.lines = 0;
+            self.step();
+        }
+        let level = if self.control & bits::ON != 0 && self.bit {
+            i32::from(self.control & bits::VOLUME) * FULL / 15
+        } else {
+            0
+        };
+        self.samples.push(level as i16);
     }
 }
 
@@ -117,7 +123,6 @@ impl Stateful for Sound {
         self.lines.state(io);
         self.played.state(io);
         self.service.state(io);
-        self.noise.state(io);
         self.bit.state(io);
     }
 }

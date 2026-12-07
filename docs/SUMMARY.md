@@ -13,3 +13,5 @@
 # Hardware and formats
 
 - [The hardware](hw/README.md)
+  - [The BIOS](hw/bios.md)
+  - [Sound](hw/sound.md)

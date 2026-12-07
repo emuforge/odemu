@@ -24,7 +24,8 @@ usage: odemu-dev COMMAND GAME [options]
            jumps to, how often, from where and with which registers, and which bytes of the BIOS
            it reads as data (MOVP3). --calls N prints the first N in the order that they came
   taps     each MOVX of the frames from --from (default: only the last): what, the time since the frame before ended, in lines,
-           and the cartridge's instruction (one in the BIOS is shown only as bios)
+           the cartridge's instruction (one in the BIOS is shown only as bios), and where it went
+           by port 1: vdc, ram, both, copy, or none
   compare  only in a build with the `firmware` feature, and with --firmware: runs the game with
            the dump's BIOS, and at each call from the game runs the same call with ours from the
            same state, and says where they differ: registers, return, the CPU's RAM, the RAM, the
@@ -295,8 +296,11 @@ fn bios_log(console: &mut Console, options: &Options) {
             last = (cpu.pc, cpu.sp(), cpu.in_interrupt);
         };
         console.run_frame_stepped(input, &mut seen);
-        for a in console.bus.bios_reads.take().unwrap_or_default() {
-            *reads.entry(a).or_default() += 1;
+        // Only the cartridge's reads: the BIOS's reads of itself are never shown.
+        for (a, by_cartridge) in console.bus.bios_reads.take().unwrap_or_default() {
+            if by_cartridge {
+                *reads.entry(a).or_default() += 1;
+            }
         }
     }
     for (vector, n) in &interrupts {
@@ -432,7 +436,7 @@ fn main() -> ExitCode {
                 console.run_frame_stepped(held(&options, frame), &mut seen);
                 let accesses = console.bus.accesses.take().unwrap_or_default();
                 let mut p = 0;
-                for (i, (tick, write, address, value)) in accesses.iter().enumerate() {
+                for (i, (tick, write, address, value, p1)) in accesses.iter().enumerate() {
                     while p + 1 < pcs.len() && pcs[p + 1].0 <= i {
                         p += 1;
                     }
@@ -440,8 +444,9 @@ fn main() -> ExitCode {
                     let at = (*tick - start) as f64 / line;
                     let pc = if pc < 0x400 { "bios".to_string() } else { format!("{pc:03X}") };
                     println!(
-                        "{} {address:02X} {value:02X} at {at:7.2} pc {pc} f{frame}",
-                        if *write { "W" } else { "R" }
+                        "{} {address:02X} {value:02X} at {at:7.2} pc {pc} f{frame} {}",
+                        if *write { "W" } else { "R" },
+                        odemu_core::bus::target_name(*p1)
                     );
                 }
             }

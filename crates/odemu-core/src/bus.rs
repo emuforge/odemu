@@ -30,6 +30,24 @@ pub mod p1 {
     pub const COPY: u8 = 0x40;
 }
 
+/// A `MOVX` for developers' logs: the tick, whether it wrote, the address, the value, and port 1
+/// then.
+pub type Access = (u64, bool, u8, u8, u8);
+
+/// Where a MOVX goes with this port 1, for logs: `vdc`, `ram`, `both`, `copy` or `none`.
+#[must_use]
+pub fn target_name(p1: u8) -> &'static str {
+    if p1 & (p1::COPY | p1::VDC | p1::RAM) == p1::COPY {
+        return "copy";
+    }
+    match (p1 & p1::VDC == 0, p1 & p1::RAM == 0) {
+        (true, true) => "both",
+        (true, false) => "vdc",
+        (false, true) => "ram",
+        (false, false) => "none",
+    }
+}
+
 /// The bus.
 #[derive(Clone, Debug)]
 pub struct Bus {
@@ -50,10 +68,15 @@ pub struct Bus {
     pub p2: u8,
     /// Ticks of the 8244 in a machine cycle.
     ticks: u64,
-    /// For developers: reads of the console's program as data (`MOVP`, `MOVP3`), as they come.
-    pub bios_reads: Option<Vec<u16>>,
-    /// For developers: each `MOVX`, as (tick, write, address, value).
-    pub accesses: Option<Vec<(u64, bool, u8, u8)>>,
+    /// For developers: reads of the console's program as data (`MOVP`, `MOVP3`, `JMPP`), as they
+    /// come, each with whether the cartridge made it. The console's program's reads of itself are
+    /// only for hiding what they read (forge-firmware), and are never shown (the harness's
+    /// guides/firmware.md).
+    pub bios_reads: Option<Vec<(u16, bool)>>,
+    /// Where the last instruction was fetched: the reader of the next program data.
+    fetched: u16,
+    /// For developers: each `MOVX`.
+    pub accesses: Option<Vec<Access>>,
 }
 
 impl Bus {
@@ -71,6 +94,7 @@ impl Bus {
             p2: 0xFF,
             ticks,
             bios_reads: None,
+            fetched: 0,
             accesses: None,
         }
     }
@@ -139,6 +163,7 @@ impl Bus {
 
 impl forge_mcs48::Bus for Bus {
     fn program(&mut self, address: u16, _at: u64) -> u8 {
+        self.fetched = address;
         if address < 0x400 {
             self.bios[usize::from(address)]
         } else {
@@ -150,22 +175,25 @@ impl forge_mcs48::Bus for Bus {
         if address < 0x400
             && let Some(reads) = self.bios_reads.as_mut()
         {
-            reads.push(address);
+            reads.push((address, self.fetched >= 0x400));
         }
-        self.program(address, at)
+        let fetched = self.fetched;
+        let value = self.program(address, at);
+        self.fetched = fetched;
+        value
     }
 
     fn read_external(&mut self, address: u8, at: u64) -> u8 {
         let value = self.read_external_now(address, at);
         if let Some(log) = self.accesses.as_mut() {
-            log.push((at * self.ticks, false, address, value));
+            log.push((at * self.ticks, false, address, value, self.p1));
         }
         value
     }
 
     fn write_external(&mut self, address: u8, value: u8, at: u64) {
         if let Some(log) = self.accesses.as_mut() {
-            log.push((at * self.ticks, true, address, value));
+            log.push((at * self.ticks, true, address, value, self.p1));
         }
         self.write_external_now(address, value, at);
     }

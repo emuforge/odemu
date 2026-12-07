@@ -180,7 +180,14 @@ impl Watched for Odyssey2 {
     }
 
     fn take_reads(&mut self) -> Vec<u32> {
-        self.console.bus.bios_reads.take().unwrap_or_default().into_iter().map(u32::from).collect()
+        self.console
+            .bus
+            .bios_reads
+            .take()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(a, _)| u32::from(a))
+            .collect()
     }
 
     fn firmware_byte(&self, address: u32) -> u8 {
