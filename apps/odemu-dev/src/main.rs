@@ -42,10 +42,10 @@ usage: odemu-dev COMMAND GAME [options]
            tone and its shape), its rate and volume, the registers that make it in our 8244, and
            R3, R4 (bank 0) and the flags at $3F after the call. With --firmware the dump's routine,
            without it ours. --vary R0 to R7 puts the value in that register of the bank in use
-           instead of A, and --set R1=25 (again for more) sets a register, or 3F=01 the CPU's RAM, for every value.
+           instead of A, and --set R1=25 (again for more) sets a register, or 3F=01 the CPU's RAM, or ram:7F=02 the RAM, for every value.
            --keys 0,1,space,...,none holds each key through the call instead, and shows A, the PSW and
            bank 0's registers that it gives back; --regs shows those and the bank in use for each
-           value instead of the sound
+           value instead of the sound, with the CPU's RAM at $38 and the RAM at $60 to $7F
   regs     the 8244's registers after the frames, as hexadecimal
   charset  `odemu-dev charset FILE`: writes our character set as the 8244's 512 bytes, for a
            reference emulator that needs a file in the chip's place
@@ -78,6 +78,7 @@ struct Options {
     vary: Option<u8>,
     values: Vec<u8>,
     set: Vec<(u8, u8)>,
+    set_ram: Vec<(u8, u8)>,
     keys: Vec<String>,
     regs: bool,
 }
@@ -141,6 +142,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         vary: None,
         values: Vec::new(),
         set: Vec::new(),
+        set_ram: Vec::new(),
         keys: Vec::new(),
         regs: false,
     };
@@ -171,6 +173,16 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--set" => {
                 let v = value()?;
                 let (r, x) = v.split_once('=').ok_or("--set R1=25")?;
+                // ram:7F=02: the RAM outside the CPU.
+                if let Some(a) = r.strip_prefix("ram:") {
+                    let a = u8::from_str_radix(a, 16)
+                        .ok()
+                        .filter(|&a| a < 0x80)
+                        .ok_or("--set ram:7F=02")?;
+                    o.set_ram.push((a, u8::from_str_radix(x, 16).map_err(|_| "--set ram:7F=02")?));
+                    i += 2;
+                    continue;
+                }
                 // R0 to R7, or an address of the CPU's RAM in hexadecimal (as 0x80 and up).
                 let r = match r.strip_prefix('R') {
                     Some(n) => n.parse().ok().filter(|&n: &u8| n < 8),
@@ -666,6 +678,9 @@ fn main() -> ExitCode {
                 console.step();
             }
             println!("${at:03X} first reached in frame {frame}");
+            for &(a, x) in &options.set_ram {
+                console.bus.ram[usize::from(a)] = x;
+            }
             for &(r, x) in &options.set {
                 let at = if r & 0x80 != 0 {
                     usize::from(r & 0x7F)
@@ -716,13 +731,17 @@ fn main() -> ExitCode {
                     };
                     let cycles =
                         n.cycles.map_or("did not return".to_string(), |c| format!("{c} cycles"));
+                    let q: Vec<String> = n.queue.iter().map(|v| format!("{v:02X}")).collect();
+                    let i: Vec<String> = n.iram.iter().map(|v| format!("{v:02X}")).collect();
                     println!(
-                        "{value:02X}: A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles}",
+                        "{value:02X}: A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} iram38={} ram60={}",
                         n.a,
                         n.psw,
                         hex(&n.bank),
                         hex(&n.bank0),
-                        n.p2
+                        n.p2,
+                        i.join(" "),
+                        q.join(" ")
                     );
                     continue;
                 }

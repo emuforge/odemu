@@ -638,8 +638,9 @@ select_go:
         ret
         org $171
         ret
+; ---- $17C: in the second bank (bios_ext.s).
         org $17C
-        ret
+digits: movd p5,a
         org $197
         ret
         org $1FC
