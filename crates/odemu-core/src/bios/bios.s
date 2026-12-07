@@ -152,6 +152,22 @@ flag7:  call vdc_on
 char_pointer:
         jmp char_pointer_2
 
+; ---- $16B: the 8244's characters ($10 to $3F) to $F8, or what port 1 chooses: A = $F8, then as
+; $16D. $16D: R0 = $10, then as $16F. $16F: R2 = 48, then as $171. $171: A into R2 bytes from R0,
+; 5 cycles each; R0 ends after them, R2 at 0. (Seen with odemu-dev notes --regs and taps: Super
+; Bee's $16B gives back R0 = $40 and A = $F8, Pocket Billiards's $16F writes 48 bytes of RAM from
+; its R0, The Mousing Cat's $171 R2 bytes.)
+        org $16B
+fill_chars:
+        mov a,#$F8
+        mov r0,#$10
+fill_48:
+        mov r2,#48
+fill:   movx @r0,a
+        inc r0
+        djnz r2,fill
+        ret
+
 ; ---- $176: waits for the next frame's interrupt to have been served. A and the registers stay.
         org $176
 wait_frame:
@@ -631,12 +647,6 @@ select_go:
         org $145
         ret
         org $15D
-        ret
-        org $16B
-        ret
-        org $16F
-        ret
-        org $171
         ret
 ; ---- $17C: in the second bank (bios_ext.s).
         org $17C
