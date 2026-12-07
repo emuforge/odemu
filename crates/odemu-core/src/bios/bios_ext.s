@@ -95,6 +95,19 @@ digit:  anl a,#$0F
         mov a,r3
         movx @r0,a
         dec r0
+        mov a,r5
+        jmp pointer
+
+; The 8244's pointer and colour of a digit (A's low 4 bits, times 8 in R5 when it comes from digit)
+; at Y = R4, down from R0: the digit times 8 less Y / 2, the ninth bit in the colour's bit 0. R5 and
+; R6 get them.
+digit_pointer:
+        anl a,#$0F
+        rl a
+        rl a
+        rl a
+pointer:
+        mov r5,a
         mov a,r4
         clr c
         rrc a
@@ -104,8 +117,8 @@ digit:  anl a,#$0F
         mov r5,a
         movx @r0,a
         dec r0
-        ; The ninth bit: the character times 8 is under $80, so the result is under 0 (borrow)
-        ; when Y / 2 is larger: then 1.
+        ; The ninth bit: the digit times 8 is under $80, so the result is under 0 (borrow)
+        ; when Y / 2 is larger: then 1. Y / 2 of 0 gives no carry either, as the original's.
         mov a,r6
         anl a,#$FE
         jc .ninth
@@ -113,4 +126,88 @@ digit:  anl a,#$0F
 .ninth: mov r6,a
         movx @r0,a
         dec r0
+        ret
+
+; ---- $1B0 (its entry in the first bank switches here): the clock: minutes in the RAM's $01 and
+; seconds in $02, in BCD. Port 1's bit 4 up, then:
+; - while the frame counter is not $3B, port 1 for the 8244, R0 = $3E and A = the counter xor $3B;
+; - at $3B, port 1 for the RAM: one second less (00 seconds are 59 and one minute less), then the
+;   four digits through the update queue, a record of 2 bytes (pointer and colour) each, for the
+;   8244's $42 (minutes' tens), $52, $56 and $4A (seconds' units), at Y = R4 in colour R6, then 0;
+;   port 1 for the 8244, bit 7 of the flags in A, R0 = $3F, R1 = 2, R2 = $99, R5 and R6 the last
+;   pointer and colour;
+; - at 00:00, bit 7 of the frame counter (the clock stops) in A, R1 = 1, R2 = $99.
+; (Seen with odemu-dev notes --only 1B0 --regs, --set 3E=..., --set ram:01=..: Football, Catch
+; the Ball.)
+        org $1B1
+        jmp clock
+        org $280
+clock:  orl p1,#$10
+        mov r0,#FRAMES
+        mov a,@r0
+        xrl a,#$3B
+        jz .tick
+        anl p1,#$B7
+        jmp BACK
+.tick:  anl p1,#$AF
+        mov r2,#$99
+        mov r1,#2
+        movx a,@r1
+        jz .borrow
+        add a,r2
+        da a
+        movx @r1,a
+        jmp .show
+.borrow:
+        dec r1
+        movx a,@r1
+        jz .stop
+        add a,r2
+        da a
+        movx @r1,a
+        inc r1
+        mov a,#$59
+        movx @r1,a
+.show:  mov r0,#$7F
+        mov r1,#1
+        mov a,#$42
+        call clock_record
+        swap a
+        call digit_pointer
+        mov a,#$52
+        call clock_record
+        call digit_pointer
+        inc r1
+        mov a,#$56
+        call clock_record
+        swap a
+        call digit_pointer
+        mov a,#$4A
+        call clock_record
+        call digit_pointer
+        clr a
+        movx @r0,a
+        orl p1,#$10
+        anl p1,#$B7
+        mov r0,#FLAGS
+        mov a,@r0
+        orl a,#$80
+        mov @r0,a
+        jmp BACK
+.stop:  mov a,@r0
+        orl a,#$80
+        mov @r0,a
+        jmp BACK
+
+; A record's head, down from R0: 2 bytes, for the 8244's address in A; then A is the RAM's byte at
+; R1.
+clock_record:
+        mov r5,a
+        mov a,#2
+        movx @r0,a
+        dec r0
+        mov a,r5
+        movx @r0,a
+        dec r0
+        movx a,@r1
         ret

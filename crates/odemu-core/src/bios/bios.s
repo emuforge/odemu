@@ -178,11 +178,9 @@ wait_frame:
         org $1A2
 tune:   jmp tune_2
 
-; ---- $1B0: A is the frame counter.
+; ---- $1B0: the clock, in the second bank (bios_ext.s).
         org $1B0
-frames: mov r0,#FRAMES
-        mov a,@r0
-        ret
+clock:  movd p5,a
 
 ; ---- $2C3: game select. Shows our prompt, waits for a key, and starts the cartridge at $408 with
 ; the key in A and bank 1's R1: row * 8 + 7 - column of the keyboard's matrix.
