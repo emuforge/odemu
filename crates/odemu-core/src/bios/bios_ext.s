@@ -11,37 +11,6 @@
         org BACK_IRQ
         movd p4,a
 
-; ---- $3B1 (its entry in the first bank switches here): R2 and R3's low 4 bits are y and x
-; (F is -1): R0 = y * 16 + x. When (x, y) is one of 7 steps, R1 is its number and A is 0:
-; (+1, +1) 7, (+1, 0) 6, (+1, -1) 5, (0, -1) 4, (-1, -1) 3, (-1, 0) 2, (-1, +1) 1, tried from 7
-; down, 10 cycles each, as the original takes; otherwise R1 is 0 and A is R0 xor $1F. Carry and
-; auxiliary carry clear; nothing else changes. (Seen with odemu-dev notes --only 3B1 --vary R2
-; --set R3=... --regs: Clay Pigeon and Frogger.)
-        org $3B2
-        jmp pos
-        org $100
-pos:    mov a,r2
-        anl a,#$0F
-        swap a
-        mov r0,a
-        mov a,r3
-        anl a,#$0F
-        orl a,r0
-        mov r0,a
-        mov r1,#7
-.next:  mov a,r1
-        add a,#low(steps) - 1
-        movp a,@a
-        xrl a,r0
-        jz .done
-        djnz r1,.next
-        mov a,r0
-        xrl a,#$1F
-.done:  add a,#0
-        jmp BACK
-; R0 of each step, from 1 to 7.
-steps:  db $1F, $0F, $FF, $F0, $F1, $01, $11
-
 ; ---- $17C (its entry in the first bank switches here): A as two digits, its high 4 bits and its
 ; low 4 bits (characters 0 to 15), at R3 (X) and R3 + 8, R4 (Y), in colour R6, for the 8244's
 ; objects from R1, through the update queue: a record at the RAM's $7F of 8 bytes (Y, X, pointer
@@ -67,14 +36,18 @@ digits: mov r2,a
         call digit
         mov a,r2
         call digit
+        nop
+        nop
         clr a
         movx @r0,a
-        orl p1,#$18
-        anl p1,#$B7
+        ; Bit 7 of the flags, then port 1 for the 8244, in the original's order (seen with
+        ; odemu-dev taps: Out of This World).
         mov r0,#FLAGS
         mov a,@r0
         orl a,#$80
         mov @r0,a
+        orl p1,#$18
+        anl p1,#$B7
         jmp BACK
 
 ; One character of the record, down from R0: Y, X (then R3 + 8), its pointer and colour, for the
@@ -217,12 +190,14 @@ clock_show:
         call digit_pointer
         clr a
         movx @r0,a
-        orl p1,#$18
-        anl p1,#$B7
+        ; Bit 7 of the flags, then port 1 for the 8244, in the original's order (seen with
+        ; odemu-dev taps: Out of This World).
         mov r0,#FLAGS
         mov a,@r0
         orl a,#$80
         mov @r0,a
+        orl p1,#$18
+        anl p1,#$B7
         jmp BACK
 clock_stop:
         ; As long as the original's (54 cycles from $1B0).
@@ -447,4 +422,68 @@ put_pointer:
         mov a,r6
         movx @r0,a
         inc r0
+        jmp BACK
+
+; ---- $0FE, $102 and $106 (their entries in the first bank switch here; bios.s says what they do).
+; Each takes the original's whole time: ours waits where its bank switches and jumps take less
+; than the original's own code there.
+        org $0FF
+        jmp ram_all
+        org $103
+        jmp ram_low
+        org $107
+        jmp vdc_all
+        org $33C + 40
+ram_all:
+        orl p1,#$18
+        anl p1,#$AF
+        mov r0,#$FF
+.byte:  movx @r0,a
+        djnz r0,.byte
+        movx @r0,a
+        mov r1,#2
+.wait:  djnz r1,.wait
+        nop
+        nop
+        nop
+        jmp vdc
+ram_low:
+        mov r0,#$7F
+.byte:  movx @r0,a
+        djnz r0,.byte
+        movx @r0,a
+        nop
+        nop
+        nop
+        jmp vdc
+vdc_all:
+        mov r1,#1
+.wait:  djnz r1,.wait
+        nop
+        jmp vdc
+vdc:    orl p1,#$18
+        anl p1,#$B7
+        sel rb0
+        mov r0,#VDC_CONTROL
+        movx a,@r0
+        anl a,#$D7
+        movx @r0,a
+        sel rb1
+        clr a
+        mov r0,#$FF
+        mov r1,#$80
+.high:  movx @r0,a
+        dec r0
+        djnz r1,.high
+        mov a,#$F8
+.low:   movx @r0,a
+        djnz r0,.low
+        movx @r0,a
+        sel rb0
+        mov r0,#VDC_CONTROL
+        movx a,@r0
+        orl a,#$28
+        movx @r0,a
+        sel rb1
+        en i
         jmp BACK

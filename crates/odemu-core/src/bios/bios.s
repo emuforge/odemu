@@ -54,6 +54,8 @@ vblank: mov r0,#FRAMES
         org $01C
 vblank_count:
         inc @r0
+        ; F1 tells the program that a frame has passed (seen: set by the V-blank work).
+        clr f1
         mov r1,#VDC_COLLIDE
         movx a,@r1
         mov r1,#COLLIDED
@@ -93,7 +95,39 @@ note_a: mov r2,a
 ; docs/hw/bios.md). R3 gets its frames, R4 goes on by one more when it has a second byte, and it
 ; ends the interrupt.
         org $04B
-play:   jmp play_2
+; Each command in the original's time and with its registers (seen with odemu-dev notes --only 04B
+; --set R1=..: 0x 23 cycles, 1x 13, 2x 27, 4x 22, 8x 62; Alpine Skiing).
+play:   mov a,r1
+        jb7 sound_2
+        jb6 .control
+        jb5 .rest
+        jb4 .jump
+        ; 0x: the tune ends (bit 6 of the flags, with R1); the sound goes on as it is.
+        mov r1,#FLAGS
+        mov a,@r1
+        anl a,#$BF
+        mov @r1,a
+        jmp irq_end
+        ; 1x: the tune goes on at R2 at once: R4 and A = R2, and the cartridge's $40A, which plays
+        ; the command there in the same interrupt.
+.jump:  mov a,r2
+        mov r4,a
+        jmp CART_NOTE
+        ; 2x: a rest: the sound off, R2 = 0.
+.rest:  anl a,#$1F
+        mov r3,a
+        mov r2,#0
+        jmp .control_2
+        ; 4x: $AA = R2.
+.control:
+        anl a,#$3F
+        mov r3,a
+        inc r4
+.control_2:
+        mov a,r2
+        mov r0,#VDC_SOUND_CTRL
+        movx @r0,a
+        jmp irq_end
 
 ; ---- $0B0: reads the keyboard. Rows 0 to 5 through port 2 (F0 + the row), with the keyboard on
 ; and the RAM off; port 2's bit 4 is low when a key of the row is held, and bits 5 to 7 are its
@@ -133,80 +167,44 @@ ram_on: orl p1,#$18
         anl p1,#$AF
         ret
 
-; ---- $0F1, $0FE, $102 and $106: clear the RAMs and the 8244, as the original's (seen with
-; odemu-dev taps and notes: The Blobbers, Q-Bert, Buraco Negro, Robot City, Frogger). $106: port 1
-; for the 8244 (bits 3 and 4 high, then 3 and 6 low), display off, $FF-$80 = 0 and $7F-$00 = $F8
-; from the top down, display on. $102: the RAM's $7F-$00 = 0 with port 1 as it is, then $106. $0FE:
-; port 1 for the RAM (bits 3 and 4 high, then 4 and 6 low), $FF-$00 = 0, then $106. $0F1: $0E7, the
-; CPU's RAM $20-$3F = 0 (4 cycles a byte), interrupts on, then $0FE. R0 and R1 end at 0, the flags kept.
+; ---- $0F1, $0FE, $102 and $106: clear the RAMs and the 8244, as the original's in what they write
+; and in their time (2368, 2231, 1709 and 1199 cycles; seen with odemu-dev taps and notes: The
+; Blobbers, Q-Bert, Buraco Negro, Robot City, Frogger). $106: port 1 for the 8244, display off,
+; $FF-$80 = 0 and $7F-$00 = $F8 from the top down, interrupts on, display on. $102: the RAM's
+; $7F-$00 = A with port 1 as it is, then $106. $0FE: port 1 for the RAM, $FF-$00 = A, then $106.
+; $0F1: port 1 for the 8244, the CPU's RAM $20-$3F = 0, then $0FE (so with A = 0). Port 1 is set
+; with bits 3 and 4 high first. $0FE, $102 and $106 are in the second bank (bios_ext.s).
         org $0F1
-clear:  call vdc_on
+clear:  orl p1,#$18
+        anl p1,#$B7
         clr a
         mov r0,#$3F
         mov r1,#$20
 .byte:  mov @r0,a
         dec r0
         djnz r1,.byte
-        en i
-        sel rb1
         ; and on as $0FE.
-
         org $0FE
 clear_all:
-        orl p1,#$18
-        jmp clear_all_2
+        movd p5,a
         org $102
 clear_low:
-        mov r0,#$7F
-        jmp clear_ram
+        movd p5,a
         org $106
 clear_vdc:
-        orl p1,#$18
-        anl p1,#$B7
-        call display_off
-        jmp clear_vdc_2
+        movd p5,a
 
-        org $04D
-clear_all_2:
-        anl p1,#$AF
-        mov r0,#$FF
-        clr a
-.byte:  movx @r0,a
-        djnz r0,.byte
-        movx @r0,a
-        jmp clear_vdc
-        org $084
-clear_ram:
-        clr a
-        call clear_down
-        jmp clear_vdc
-        org $034
-clear_vdc_2:
-        clr a
-        mov r0,#$FF
-        mov r1,#$80
-.high:  movx @r0,a
-        dec r0
-        djnz r1,.high
-        mov a,#$F8
-        call clear_down
-        jmp display_on
-        org $146
-; From R0 down to 0, A; 4 cycles a byte, as the original's.
-clear_down:
-        movx @r0,a
-        djnz r0,clear_down
-        movx @r0,a
-        ret
-
-; ---- $11C: display off: bits 5 and 3 of $A0 cleared, with bank 0's R0; back in bank 1.
+; ---- $11C: display off: bits 5 and 3 of $A0 cleared, with bank 0's R0; back in bank 1. $A0 read
+; and written at the original's cycles, and 14 cycles in all.
         org $11C
 display_off:
         sel rb0
+        nop
         mov r0,#VDC_CONTROL
         movx a,@r0
         anl a,#$D7
         movx @r0,a
+        nop
         sel rb1
         ret
 
@@ -214,10 +212,12 @@ display_off:
         org $127
 display_on:
         sel rb0
+        nop
         mov r0,#VDC_CONTROL
         movx a,@r0
         orl a,#$28
         movx @r0,a
+        nop
         sel rb1
         ret
 
@@ -309,9 +309,13 @@ multiply_2:
 ; ---- $176: waits for the next frame's interrupt to have been served, with interrupts on (seen:
 ; a game that calls it with them off gets them on, and one V-blank already waiting is the frame).
 ; A and the registers stay.
+; The loop in place, as the original's (seen: an interrupt there comes back to $178 or $17A).
         org $176
 wait_frame:
-        jmp wait_frame_2
+        clr f1
+        en i
+.wait:  jf1 page1_ret
+        jmp .wait
 
 ; ---- $1A2: starts the tune at A: bank 0's R4 is the tune, R3 1 frame; bit 6 of the flags, with
 ; bank 0's R1 at them; interrupts on; bank 1. As long as the original's (15 cycles; the original
@@ -392,16 +396,17 @@ irq_2:  orl p1,#$18
 irq_3:  jmp CART_VBLANK
 
         org $265
+; In the original's time by path, from $01A to the end (seen with odemu-dev taps, over games): 31
+; cycles with no tune, 33 while a tune counts down, 33 to the cartridge's $40A for a note, 4 more
+; when the frame counter goes round, 40 with the update queue.
 vblank_2:
-        ; F1 tells the program that a frame has passed (seen: set by the V-blank work).
-        clr f1
         cpl f1
         mov a,@r0
         jb7 .flush
-.tune:  mov r1,#FLAGS
-        mov a,@r1
-        jb6 .playing
-        ; As $014, in place, as in the original's time.
+        nop
+.flags: jb6 .playing
+        ; As $014, in place, in the original's time.
+        nop
         mov a,r6
         outl p1,a
         mov a,r5
@@ -411,8 +416,9 @@ vblank_2:
         ; The cartridge's $40A gets the flags, complemented (seen: $BF while a tune plays).
         cpl a
         jmp CART_NOTE
-        ; As $014, in place: 2 cycles less, nearer the original's time.
-.wait:  mov a,r6
+        ; As $014, in place, in the original's time.
+.wait:  nop
+        mov a,r6
         outl p1,a
         mov a,r5
         retr
@@ -421,13 +427,14 @@ vblank_2:
         ; display on (as the original does, whatever it was) and bit 7 of the flags cleared.
 .flush: anl a,#$7F
         mov @r0,a
+        nop
+        mov r0,#$7F
         mov r1,#VDC_CONTROL
         movx a,@r1
         anl a,#$D7
         movx @r1,a
         orl p1,#$58
         anl p1,#$E7
-        mov r0,#$7F
 .record:
         movx a,@r0
         jz .flushed
@@ -449,42 +456,10 @@ vblank_2:
         movx a,@r1
         orl a,#$28
         movx @r1,a
-        jmp .tune
+        mov r1,#FLAGS
+        mov a,@r1
+        jmp .flags
 
-        org $059
-play_2: mov a,r1
-        jb7 .sound
-        jb6 .control
-        jb5 .rest
-        jb4 .jump
-        ; 0x: the tune ends; the sound goes on as it is.
-        mov r0,#FLAGS
-        mov a,@r0
-        anl a,#$BF
-        mov @r0,a
-        mov r3,#0
-        jmp irq_end
-        ; 1x: the tune goes on at R2, at the next frame's note.
-.jump:  mov a,r2
-        mov r4,a
-        mov r3,#0
-        jmp irq_end
-        ; 2x: a rest: the sound off.
-.rest:  anl a,#$1F
-        mov r3,a
-        clr a
-        jmp .control_2
-        ; 4x: $AA = R2.
-.control:
-        anl a,#$3F
-        mov r3,a
-        inc r4
-        mov a,r2
-.control_2:
-        mov r0,#VDC_SOUND_CTRL
-        movx @r0,a
-        jmp irq_end
-.sound: jmp sound_2
 
         org $099
         ; 8x: the sound at place R2: $A7, $A8, $A9 and $AA from the page of sounds, the sound
@@ -492,24 +467,40 @@ play_2: mov a,r1
 sound_2:
         anl a,#$7F
         mov r3,a
-        inc r4
         mov r0,#VDC_SOUND_CTRL
         clr a
         movx @r0,a
-        ; R0 ends at $AA, R1 at 0 and R2 with what $AA got (seen after the original's notes).
-        mov r0,#VDC_SOUND - 1
-        mov r1,#4
-.byte:  inc r0
-        mov a,r2
+        ; $A7, $A8 and $A9 9 cycles apart, then $AA 16 cycles after, and the interrupt's end 5
+        ; after that, as the original's (seen with odemu-dev taps: Frogger).
+        mov r0,#VDC_SOUND
+        mov r1,#3
+.byte:  mov a,r2
         movp3 a,@a
         movx @r0,a
+        inc r0
         inc r2
         djnz r1,.byte
+        mov a,r2
+        movp3 a,@a
+        jmp sound_3
+
+
+        org $07E
+; The end of $04B's 8x: R0 at $AA, R1 at 0 and R2 with what $AA got (seen after the original's
+; notes); the MOVPs only take time.
+sound_3:
         mov r2,a
-        jmp irq_end
+        movp a,@a
+        mov a,r2
+        inc r4
+        movx @r0,a
+        movp a,@a
+        mov a,r6
+        outl p1,a
+        mov a,r5
+        retr
 
-
-        org $0D7
+        org $072
 tick_2: mov r1,#FLAGS
         mov a,@r1
         jb6 .playing
@@ -575,19 +566,14 @@ keys_end:
         ret
 
 
-        org $08C
-wait_frame_2:
-        clr f1
-        en i
-.wait:  jf1 .done
-        jmp .wait
-.done:  ret
 
         org $198
 new_key_2:
         call wait_frame
         call keys
         jb7 new_key_2
+; A RET in page 1, for $176's JF1.
+page1_ret:
         ret
 
         org $1B4
@@ -684,6 +670,7 @@ joystick_2:
         clr a
         mov r2,a
         mov r3,a
+        clr f0
         ins a,bus
         mov r1,a
         ; X: right adds 1, left takes 1; Y: down adds 1, up takes 1, so that both cancel (seen:
@@ -700,7 +687,6 @@ joystick_2:
         jb0 .not_up
         dec r3
 .not_up:
-        clr f0
         jb4 .no_button
         cpl f0
 .no_button:
@@ -826,9 +812,35 @@ clock_digits:
         org $23A
 clock_frame:
         movd p5,a
-; ---- $3B1: in the second bank (bios_ext.s).
+; ---- $3B1: R2 and R3's low 4 bits are y and x (F is -1): R0 = y * 16 + x. When (x, y) is one of
+; 7 steps, R1 is its number and A is 0: (+1, +1) 7, (+1, 0) 6, (+1, -1) 5, (0, -1) 4, (-1, -1) 3,
+; (-1, 0) 2, (-1, +1) 1, tried from 7 down, 10 cycles each, as the original's; otherwise R1 is 0
+; and A is R0 xor $1F, which the last try leaves (step 1 is $1F). Carry and auxiliary carry clear:
+; the table's place keeps the tries' ADD from setting them. Nothing else changes. 22 cycles for
+; step 7 to 84 for none in the original; ours 2 more, for the jump out of the page of sounds.
+; (Seen with odemu-dev notes --only 3B1 --vary R2 --set R3=... --regs: Clay Pigeon and Frogger.)
         org $3B1
-pos:    movd p5,a
+pos:    jmp pos_2
+        org $0CF
+pos_2:  mov a,r2
+        anl a,#$0F
+        swap a
+        mov r0,a
+        mov a,r3
+        anl a,#$0F
+        orl a,r0
+        mov r0,a
+        mov r1,#7
+.next:  mov a,r1
+        add a,#low(steps) - 1
+        movp a,@a
+        xrl a,r0
+        jz .done
+        djnz r1,.next
+.done:  ret
+; R0 of each step, from 1 to 7.
+        org $034
+steps:  db $1F, $0F, $FF, $F0, $F1, $01, $11
 
 ; ---- $300-$3FF: the sounds and tunes, from tools/sound-area.py (docs/hw/bios.md). A sound is
 ; four bytes, $A7 $A8 $A9 $AA, from its place on; a tune is commands, from its place on.

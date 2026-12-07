@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""taps-drift.py ORIGINAL OURS [--from FRAME] [--step N]: where two `odemu-dev taps` runs of the
-same game part, in what they do and in time.
+"""taps-drift.py ORIGINAL OURS [--from FRAME] [--step N] [--calls]: where two `odemu-dev taps` runs
+of the same game part, in what they do and in time.
 
 Run the same game with the same --hold twice, once with --firmware and a dump of your own console
 (docs/development.md) and once with ours, each to a file:
@@ -14,6 +14,10 @@ with the time; its `#` lines about calls and registers are left out) and prints 
 ours gets ahead or behind by more than --step cycles (2 by default) since the last place it printed,
 with how far, and the first line where the two do something different. A line is 22.8 cycles of the
 CPU on an NTSC console. --from starts the report at a frame, as the time before it is the same.
+
+--calls instead times each call into the BIOS (from `# enter` to the next `# back`) on both sides,
+lined up by the entries called, and prints for each entry how many calls, the original's
+times in cycles and by how many ours differs: the routines to bring to the original's time.
 """
 import re
 import sys
@@ -35,6 +39,46 @@ def load(path):
     return out
 
 
+ENTER = re.compile(r'# enter \$(\w+) .*? at +([0-9.]+) f(\d+)')
+BACK = re.compile(r'# back at \$\w+ at +([0-9.]+) f(\d+)')
+
+
+def calls(path):
+    out, current = [], None
+    for line in open(path):
+        m = ENTER.match(line)
+        if m:
+            current = (m[1], int(m[3]) * LINES_PER_FRAME + float(m[2]))
+            continue
+        m = BACK.match(line)
+        if m and current:
+            out.append((current[0], int(m[2]) * LINES_PER_FRAME + float(m[1]) - current[1]))
+            current = None
+    return out
+
+
+def timing(original_path, ours_path):
+    from collections import defaultdict
+    from difflib import SequenceMatcher
+    entries = defaultdict(list)
+    a, b = calls(original_path), calls(ours_path)
+    # Line the two up by the entries called (an interrupt can come back to either instruction of
+    # a waiting loop, so the lists are not the same call for call).
+    matcher = SequenceMatcher(None, [e for e, _ in a], [e for e, _ in b], autojunk=False)
+    for block in matcher.get_matching_blocks():
+        for k in range(block.size):
+            (entry, ta), (_, tb) = a[block.a + k], b[block.b + k]
+            entries[entry].append((round(ta * CYCLES_PER_LINE), round((tb - ta) * CYCLES_PER_LINE)))
+    for entry, seen in sorted(entries.items(), key=lambda e: -sum(d != 0 for _, d in e[1])):
+        times = sorted({t for t, _ in seen})
+        deltas = sorted({d for _, d in seen})
+        off = sum(d != 0 for _, d in seen)
+        print(f"${entry}: {len(seen)} calls, {off} not in the original's time; original "
+              f"{','.join(map(str, times[:6]))}{'...' if len(times) > 6 else ''} cycles, "
+              f"ours {','.join(f'{d:+d}' for d in deltas)}")
+    return 0
+
+
 def main():
     args = sys.argv[1:]
     start, step = 0, 2
@@ -46,6 +90,10 @@ def main():
         i = args.index('--step')
         step = int(args[i + 1])
         del args[i:i + 2]
+    if '--calls' in args:
+        args.remove('--calls')
+        if len(args) == 2:
+            return timing(args[0], args[1])
     if len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2

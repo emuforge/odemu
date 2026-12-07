@@ -35,14 +35,16 @@ usage: odemu-dev COMMAND GAME [options]
            first N calls that differed (--only ADDR: of that address), and --watch MEMORY:ADDR
            (iram, xram, vdc) the 8 bytes there before each, and after it on each side
   handoff  the state when the cartridge first runs after power on: the CPU, its RAM, the RAM
-           and the 8244's registers; with --only ADDR, when the CPU first reaches ADDR
+           and the 8244's registers; with --only ADDR, when the CPU first reaches ADDR (from frame
+           --from on)
   notes    the BIOS's note routine (--only, default $04B) with each A in --values (hexadecimal, with
            commas: only values that games are seen to pass), from the first time the game jumps or
            calls there (from frame --from on): what the 8244 then plays, listened to a bit at a time (silent, noise, or a
            tone and its shape), its rate and volume, the registers that make it in our 8244, and
            R3, R4 (bank 0) and the flags at $3F after the call. With --firmware the dump's routine,
            without it ours. --vary R0 to R7 puts the value in that register of the bank in use
-           instead of A, and --set R1=25 (again for more) sets a register, or 3F=01 the CPU's RAM, or ram:7F=02 the RAM, for every value.
+           instead of A, and --set R1=25 (again for more) sets a register, or 3F=01 the CPU's RAM,
+           ram:7F=02 the RAM, or IE=0 the interrupts (off), for every value.
            --keys 0,1,space,...,none holds each key through the call instead, and shows A, the PSW and
            bank 0's registers that it gives back; --regs shows those and the bank in use for each
            value instead of the sound, with the CPU's RAM from $10 and the RAM at $60 to $7F. --returns
@@ -80,6 +82,7 @@ struct Options {
     values: Vec<u8>,
     set: Vec<(u8, u8)>,
     set_ram: Vec<(u8, u8)>,
+    set_ie: Option<bool>,
     keys: Vec<String>,
     regs: bool,
     returns: bool,
@@ -145,6 +148,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         values: Vec::new(),
         set: Vec::new(),
         set_ram: Vec::new(),
+        set_ie: None,
         keys: Vec::new(),
         regs: false,
         returns: false,
@@ -180,6 +184,12 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "--set" => {
                 let v = value()?;
                 let (r, x) = v.split_once('=').ok_or("--set R1=25")?;
+                // IE=0 or IE=1: the CPU's interrupt enable.
+                if r == "IE" {
+                    o.set_ie = Some(x == "1");
+                    i += 2;
+                    continue;
+                }
                 // ram:7F=02: the RAM outside the CPU.
                 if let Some(a) = r.strip_prefix("ram:") {
                     let a = u8::from_str_radix(a, 16)
@@ -510,7 +520,7 @@ fn main() -> ExitCode {
                         marks.push((
                             index,
                             format!(
-                                "# timer {:?} T={:02X} interrupt {} at {at:7.2} pc {pc} f{frame}",
+                                "# timer {:?} T={:02X} interrupt {} at {at:8.3} pc {pc} f{frame}",
                                 cpu.timer, cpu.t, cpu.in_interrupt
                             ),
                         ));
@@ -535,7 +545,7 @@ fn main() -> ExitCode {
                         marks.push((
                             index,
                             format!(
-                                "# enter ${:03X} from ${last_pc:03X} at {at:7.2} f{frame}: {}",
+                                "# enter ${:03X} from ${last_pc:03X} at {at:8.3} f{frame}: {}",
                                 cpu.pc,
                                 regs(cpu)
                             ),
@@ -544,7 +554,7 @@ fn main() -> ExitCode {
                         marks.push((
                             index,
                             format!(
-                                "# back at ${:03X} at {at:7.2} f{frame}: {}",
+                                "# back at ${:03X} at {at:8.3} f{frame}: {}",
                                 cpu.pc,
                                 regs(cpu)
                             ),
@@ -571,18 +581,18 @@ fn main() -> ExitCode {
                     use odemu_core::bus::AccessKind;
                     match a.kind {
                         AccessKind::Read | AccessKind::Write => println!(
-                            "{} {address:02X} {value:02X} at {at:7.2} pc {pc} f{frame} {}",
+                            "{} {address:02X} {value:02X} at {at:8.3} pc {pc} f{frame} {}",
                             if a.kind == AccessKind::Write { "W" } else { "R" },
                             odemu_core::bus::target_name(a.p1)
                         ),
                         AccessKind::PortIn(n) => {
-                            println!("IN P{n} {value:02X} at {at:7.2} pc {pc} f{frame}");
+                            println!("IN P{n} {value:02X} at {at:8.3} pc {pc} f{frame}");
                         }
                         AccessKind::PortOut(n) => {
-                            println!("OUT P{n} {value:02X} at {at:7.2} pc {pc} f{frame}");
+                            println!("OUT P{n} {value:02X} at {at:8.3} pc {pc} f{frame}");
                         }
                         AccessKind::Bus => {
-                            println!("IN BUS {value:02X} at {at:7.2} pc {pc} f{frame}")
+                            println!("IN BUS {value:02X} at {at:8.3} pc {pc} f{frame}")
                         }
                     }
                 }
@@ -617,15 +627,17 @@ fn main() -> ExitCode {
         }
         "handoff" => {
             // The state when the CPU first runs the cartridge after power on: what the BIOS left.
-            // With --only ADDR: the first time the CPU reaches ADDR instead, with --hold's keys.
+            // With --only ADDR: the first time the CPU reaches ADDR instead (in frame --from or
+            // after), with --hold's keys.
             let mut steps = 0u64;
             let mut frame = 1;
             let mut until = console.begin_frame(held(&options, frame));
-            let done = |pc: u16| match options.only {
-                Some(at) => u32::from(pc) == at,
+            let from = options.from.unwrap_or(0);
+            let done = |pc: u16, frame: usize| match options.only {
+                Some(at) => u32::from(pc) == at && frame >= from,
                 None => pc >= 0x400,
             };
-            while !done(console.cpu.pc) && steps < 100_000_000 {
+            while !done(console.cpu.pc, frame) && steps < 1_000_000_000 {
                 if console.cpu.cycles() >= until {
                     console.end_frame();
                     frame += 1;
@@ -688,6 +700,9 @@ fn main() -> ExitCode {
             for &(a, x) in &options.set_ram {
                 console.bus.ram[usize::from(a)] = x;
             }
+            if let Some(ie) = options.set_ie {
+                console.cpu.ie = ie;
+            }
             for &(r, x) in &options.set {
                 let at = if r & 0x80 != 0 {
                     usize::from(r & 0x7F)
@@ -718,13 +733,14 @@ fn main() -> ExitCode {
                     let q: Vec<String> = n.queue.iter().map(|v| format!("{v:02X}")).collect();
                     let i: Vec<String> = n.iram.iter().map(|v| format!("{v:02X}")).collect();
                     println!(
-                        "{name:6} A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} A0={:02X} iram10={} ram60={}",
+                        "{name:6} A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} A0={:02X} IE={} iram10={} ram60={}",
                         n.a,
                         n.psw,
                         r.join(" "),
                         b.join(" "),
                         n.p2,
                         n.control,
+                        u8::from(n.ie),
                         i.join(" "),
                         q.join(" ")
                     );
@@ -746,13 +762,14 @@ fn main() -> ExitCode {
                     let q: Vec<String> = n.queue.iter().map(|v| format!("{v:02X}")).collect();
                     let i: Vec<String> = n.iram.iter().map(|v| format!("{v:02X}")).collect();
                     println!(
-                        "{value:02X}: A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} A0={:02X} iram10={} ram60={}",
+                        "{value:02X}: A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} A0={:02X} IE={} iram10={} ram60={}",
                         n.a,
                         n.psw,
                         hex(&n.bank),
                         hex(&n.bank0),
                         n.p2,
                         n.control,
+                        u8::from(n.ie),
                         i.join(" "),
                         q.join(" ")
                     );

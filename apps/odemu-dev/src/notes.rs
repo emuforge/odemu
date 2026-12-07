@@ -47,6 +47,8 @@ pub struct Note {
     pub iram: [u8; 48],
     /// The 8244's $A0.
     pub control: u8,
+    /// The CPU's interrupt enable after it.
+    pub ie: bool,
 }
 
 /// Listens to `console`'s 8244 from now on: what it plays, and the registers that make it.
@@ -203,5 +205,6 @@ pub fn note(
         queue: console.bus.ram[0x60..0x80].try_into().unwrap_or_default(),
         iram: console.cpu.ram[0x10..0x40].try_into().unwrap_or([0; 48]),
         control: console.bus.vdc.read(0xA0),
+        ie: console.cpu.ie,
     }
 }

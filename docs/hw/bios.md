@@ -65,10 +65,10 @@ the original has no second bank, and the switch does nothing with it, or for a c
 | $11C | 85 | Display off: R0 = $A0, A = $A0 with bits 5 and 3 cleared, written back |
 | $127 | 78 | Display on: R0 = $A0, A = $A0 with bits 5 and 3 set, written back |
 | $134 | 38 | Port 1 for the 8244; R0 = $3F and the CPU's RAM byte $3F gets bit 7; A is it |
-| $0F1 | 24 | $0E7, the CPU's RAM $20 to $3F = 0 (the frame counter and the flags too), interrupts on, then $0FE (in the original's time: 137 cycles to $0FE's port 1) |
-| $0FE | 2 | Port 1 for the RAM (bits 3 and 4 high, then 4 and 6 low), the RAM's $FF to $00 = 0 from the top down, then $106 |
-| $102 | 1 | The RAM's $7F to $00 = 0 with port 1 as it is, then $106 |
-| $106 | 2 | Port 1 for the 8244 (bits 3 and 4 high, then 3 and 6 low), display off ($11C), the 8244's $FF to $80 = 0 and $7F to $00 = $F8 from the top down, display on ($A0 = $28). R0 and R1 end at 0, the flags are kept. The writes, registers and RAM match the original's (`taps`, `notes --regs`: The Blobbers, Q-Bert, Buraco Negro, Robot City, Frogger); the RAMs are cleared at 4 cycles a byte |
+| $0F1 | 24 | Port 1 for the 8244, the CPU's RAM $20 to $3F = 0 (the frame counter and the flags too), then $0FE with A = 0. 2368 cycles, as the original's |
+| $0FE | 2 | Port 1 for the RAM (bits 3 and 4 high, then 4 and 6 low), the RAM's $FF to $00 = A (the caller's A, not 0) from the top down, then $106. 2231 cycles |
+| $102 | 1 | The RAM's $7F to $00 = A with port 1 as it is, then $106. 1709 cycles |
+| $106 | 2 | Port 1 for the 8244 (bits 3 and 4 high, then 3 and 6 low), display off, the 8244's $FF to $80 = 0 and $7F to $00 = $F8 from the top down, display on ($A0 = $28), then interrupts on (all four turn them on, seen with `notes --set IE=0`). R0 and R1 end at 0, the flags are kept. 1199 cycles. The writes, registers, RAM and times match the original's (`taps`, `notes --regs`: The Blobbers, Q-Bert, Buraco Negro, Robot City, Frogger) |
 | $13D | 21 | Waits for a new key: each frame, as $176 (interrupts on), $0B0, until a key that was not held before (bit 7 clear). A, bank 0's R1 and R7 its code. The same writes and reads as the original's over 320 frames (`taps`: Speedway, Computer Programmer) |
 | $15D | 3 | The next random number: bank 1's R5 and R6 change, A is R6 |
 | $1B0 | 10 | The clock, in the second bank: minutes in the RAM's $01 and seconds in $02, in BCD. When the frame counter's low 6 bits are $3B (once a second): one second less (00 seconds are 59 and a minute less; at 00:00 bit 7 of the frame counter instead, and the clock stops), or with bit 6 of the frame counter one second more (60 seconds a minute more, 60 minutes 00); then the four digits through the update queue to the 8244's $42, $52, $56 and $4A (2-byte records: pointer and colour, at Y = R4, colour R6). Otherwise A = the counter's low 6 bits xor $3B. Every case matches (`notes --only 1B0 --set 3E=.. --set ram:01=..`) |
@@ -76,7 +76,7 @@ the original has no second bank, and the switch does nothing with it, or for a c
 | $1FC | 2 | In the second bank. $1B0's four digits through the update queue, without a tick and with port 1 as it is; then port 1 for the 8244 and bit 7 of the flags, as $1B0 ends. Matches (`taps`: Catch the Ball) |
 | $23A | 10 | The clock's frame, in the second bank: quads 0 and 1 at Y = R4, X = R3 and R3 + 8, a colon (character $0A) in quad 0's second character and spaces ($0C) in quad 0's fourth and quad 1's third and fourth, colour R6. R0 = $60, R1 = $51, A the colour. Matches (`taps`: Bowling + Basketball) |
 | $38F | 91 | Reads a joystick: port 1 kept in R0, its bits 3 and 4 set, then bits 5 and 2 cleared ($9B from $AF); port 2 = $F0 + R1 (the stick, 0 or 1); the bus into R1 (a bit low for each direction held and the button); R2 its X (−1 left, 1 right), R3 its Y (−1 up, 1 down), F0 the button; port 1 back, in A. Every result matches the original's (`notes --only 38F --keys right,left,...`), in its order (`taps`: Football Electronique); ours takes 2 cycles more, for the jump out of the page of sounds |
-| $3B1 | 15 | In the second bank. R2 and R3's low 4 bits are y and x (F is -1): R0 = y × 16 + x. When (x, y) is one of 7 steps, R1 is its number and A is 0: (+1, +1) 7, (+1, 0) 6, (+1, −1) 5, (0, −1) 4, (−1, −1) 3, (−1, 0) 2, (−1, +1) 1, tried from 7 down, 10 cycles each as the original; otherwise R1 = 0 and A = R0 xor $1F. Carry clear. Every value matches (`odemu-dev notes --only 3B1 --vary R2 --set R3=... --regs`); ours takes about 10 cycles more |
+| $3B1 | 15 | R2 and R3's low 4 bits are y and x (F is -1): R0 = y × 16 + x. When (x, y) is one of 7 steps, R1 is its number and A is 0: (+1, +1) 7, (+1, 0) 6, (+1, −1) 5, (0, −1) 4, (−1, −1) 3, (−1, 0) 2, (−1, +1) 1, tried from 7 down; otherwise R1 = 0 and A = R0 xor $1F, what the last try leaves. Carry clear. 12 cycles and 10 a try (84 with none) in the original; ours 2 more, for the jump out of the page of sounds. Every value matches (`odemu-dev notes --only 3B1 --vary R2 --set R3=... --regs`) |
 | $3EA | 42 | Puts a character: R0 its slot in the 8244, R3 X, R4 Y, R5 its number, R6 its colour (bits 1 to 3). The 8244's pointer is number × 8 − Y/2, in 9 bits (the 8244's rule, `vdc.md`); at a quad's first character, Y and X go to all four. Then R0 is the next slot |
 
 ### Sound
@@ -105,7 +105,11 @@ games pass, and listens to the 8244 afterwards):
 - **$044** is where the cartridge's $40A usually goes: the command at R4 to R1, the next byte to R2,
   R4 on by one, and then $04B. **$04A** is $04B with R2 = A.
 - **$04B** plays the command in R1 with R2 as its second byte, puts its frames in R3, moves R4 on by one
-  more when it has a second byte, and ends the interrupt.
+  more when it has a second byte, and ends the interrupt. A jump (1x) is played at once: R4 and A = R2,
+  and the cartridge's $40A, which plays the command there in the same interrupt. The end (0x) clears
+  the tune's bit with R1 = $3F, and a rest (2x) leaves R2 = 0. Each command takes the original's time
+  (`notes --only 04B --set R1=..`: 23, 13, 27, 22 and 62 cycles), and a sound writes $A7 to $A9 9 cycles
+  apart and $AA 16 after them, as the original's.
 - **Game select** starts the tune at $4A while it waits, and the tune at $56 (a beep) when a key is
   pressed. The cartridge then starts with the key in bank 0's R7 as well as in A and bank 1's R1.
 
