@@ -3,9 +3,8 @@
 //!
 //! Measured in MAME with test programs of our own (`docs/hw/sound.md`):
 //! - The register is played from bit 0 of $A9 up to bit 7 of $A7.
-//! - A bit lasts 16 of MAME's lines (983.4 Hz on NTSC, 972.3 Hz on PAL), and 4 at the fast rate,
-//!   as Dan Boris's 983 Hz and 3933 Hz say: here 16 and 4 of our lines. MAME's lines are a little
-//!   shorter than ours on NTSC (455 dots, ours 456) and longer on PAL (`docs/hw/sound.md`).
+//! - A bit lasts 16 lines (983.4 Hz on NTSC, 972.3 Hz on PAL), and 4 at the fast rate,
+//!   matching Dan Boris's 983 Hz and 3933 Hz and MAME's 8244/8245 timing (`docs/hw/sound.md`).
 //! - The register goes round all the time, and is heard only while the sound is on.
 //! - Every 24 bits the register "needs service", with the sound on or off and whatever was
 //!   written to it: writing does not start the count again. The status register's bit 2 shows it

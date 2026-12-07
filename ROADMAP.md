@@ -1,22 +1,17 @@
 # Roadmap
 
-Where odemu is going. `docs/status.md` says where it is.
+Where odemu is going, in order. `docs/status.md` says where it is.
 
-1. **The base**: survey, license and attribution, built and traced as the
-   reference.
-2. **The CPU**, against traces and test programs.
-3. **Memory, cartridges, video, sound and input**, behind the interface for
-   cores, until the shortest movie syncs.
-4. **Movies**: more of them in sync at each step. The number of those, and of
-   frames in sync, is the measure.
-5. **One binary**, with the modes from forge: standalone, `--core` and the C API,
-   then libretro, in forge's standard wrapping. The rest of the base, with button
-   mapping (`docs/features.md`).
-6. **The lab and the first results.**
-7. **Speed** on modest hardware: the core, measured on movies that stay in sync,
-   and each mode in use, from the core to the screen. One command measures the
-   standard build against the standard in this repository.
-8. **More platforms.**
+1. **The first compatibility sweep and launch.** Publish odemu, run the compatibility lab across a
+   full library, review the pictures, and publish the first compatibility results on emuforge.org.
+2. **Remaining BIOS edge cases.** Close any remaining timing or routine differences found by
+   games and boundary comparisons (`docs/hw/bios.md`).
+3. **Add-on hardware:** *The Voice* speech module (SP0256-019) and the C7010 Chess module.
+4. **Videopac+ G7400 / Odyssey³** extended graphics (EF9340/EF9341), once surveyed.
+5. **App and front-end checks:** test the desktop app as a player sees it, try `--core` and the
+   libretro core in front ends, and build the C API.
+6. **A speed standard and movies:** movies or deterministic test programs measured automatically
+   with limits, and the app measured from core to screen on modest hardware.
 
 It is complete when it keeps all of
 [the commandments](https://github.com/emuforge/harness/blob/main/guides/commandments.md).

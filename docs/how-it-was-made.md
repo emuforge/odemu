@@ -1,9 +1,9 @@
 # How it was made
 
 AI agents wrote odemu together with a person, in December 2026. It is not a port of another
-emulator: the Odyssey²'s processor (forge's `forge-mcs48`), its video and sound chip, the 8244, and
-the console's own program, the BIOS, are written from scratch. This page is for people who want to
-do the same for another console, or who want to check how it was done.
+emulator: the Odyssey 2's processor (forge's `forge-mcs48`), its video and sound chip (the Intel
+8244 and 8245), and the console's own program (the BIOS) are written from scratch. This page is for
+people who want to do the same for another console, or who want to check how it was done.
 
 The general rules are in [the harness](https://github.com/emuforge/harness/blob/main/guides/from-scratch.md).
 
@@ -11,11 +11,11 @@ The general rules are in [the harness](https://github.com/emuforge/harness/blob/
 
 | The person (an owner of emuforge) | Agents |
 |---|---|
-| to write it from scratch, under **MPL-2.0**, with the 8048 in forge | the survey of what is known of the console, and the 8048 from Intel's manual as known to them |
-| our own character set, in the 8244's cells | drew it (`crates/odemu-core/src/charset.rs`) |
-| **the BIOS is never disassembled:** it is written from what games do and from the original watched and listened to where it meets the game | the tools that watch and listen, and the routines that they showed |
-| MAME as a closed box to measure the 8244 against, its source never read | test programs of our own, run in MAME and in odemu |
-| which games to play, and what sounded or looked wrong | wrote all of the code, the tests and these pages |
+| to write it from scratch, under **MPL-2.0**, with the 8048 in forge | surveyed what is documented of the console and built `forge-mcs48` from Intel's manual |
+| our own 64-character ROM, in the 8244's cells | drew it (`crates/odemu-core/src/charset.rs`) |
+| **the BIOS is never disassembled:** it is written from what games do and from the original watched and listened to at the cartridge boundary | built the boundary tools (`odemu-dev`) and wrote our BIOS (`crates/odemu-core/src/bios/`) |
+| MAME as a closed box to measure the 8244/8245 against, its source never read | wrote our own test programs (`tools/probe/`) and ran them in MAME and in odemu |
+| playtested real games, compared timing and audio against real-hardware recordings, and decided what still looked or sounded wrong | tracked down timing, collision, luminance, XROM, and audio bugs, and wrote the code, tests, lab, and documentation |
 
 The games are the person's own. They stay where they are and are only read.
 
@@ -23,59 +23,71 @@ The games are the person's own. They stay where they are and are only read.
 
 | Used | Not used |
 |---|---|
-| Dan Boris's Odyssey² technical document, for the 8244's registers and the console's wiring | any listing or disassembly of the BIOS, and its bytes as read from the ROM |
-| what games do: what they call in the BIOS, what they pass, what they read | MAME's source, or another emulator's |
+| Dan Boris's *Odyssey 2 Technical Specs* (v1.1), for the 8244's registers and console wiring | any listing or disassembly of the BIOS, and its raw bytes |
+| Intel's *MCS-48 User's Manual*, for the 8048 CPU | the source code of MAME or any other emulator |
+| what games call in the BIOS, what they pass, and what they read | any trace of instructions inside the original BIOS |
 | MAME, as a closed box, running our own test programs | |
-| the BIOS from a dump of a developer's own console, watched and listened to at the boundary | a trace of what runs inside it |
+| a developer's own console BIOS dump, watched and listened to strictly at the boundary | |
+| real-hardware gameplay recordings, to verify frame pacing, visual timing, and audio timbre | |
 
-## How the 8244 was measured
+## How the 8244 and 8245 were measured
 
-Each part of the chip has a test program of our own, in `tools/probe/`, that sets its registers and
-shows or plays something. It runs in MAME and in odemu, and the pictures or the sound are compared bit
-for bit ([the picture](hw/README.md), [sound](hw/sound.md)). Where MAME and Dan Boris's document
-differ, a game decides: Super Cobra waits on a bit of $A0 the other way round from the document, and
-its engine sound needs the sound register to go round whatever $AA's bit 6 says.
+Each part of the chip has a small test program of our own in `tools/probe/` that configures its
+registers and draws a pattern or plays a sound. Each probe runs in MAME (as a closed box) and in
+odemu, and the resulting frames or audio bits are compared ([the video chip](hw/vdc.md),
+[sound](hw/sound.md)). Where Dan Boris's document disagrees with hardware behaviour, closed-box
+probes and real games decide:
+
+- `$A0` bit 0 does not assert `/INT` on H-blank (games such as *Blockout!* set bit 0 while polling
+  `$A4`/`$A5` with interrupts enabled).
+- `$A0` bit 1 has the opposite polarity to Dan Boris's section 4.6: `$A4`/`$A5` follow the beam while
+  bit 1 is 1 and latch on the 1-to-0 edge.
+- `$A1` bit 0 and `T1` are active-high during H-blank, and `/INT` is level-sensitive until `$A1` is
+  read.
+- Port 1 bit 7 is active-low luminance boost for background and grid colours (used by *Killer Bees*).
+- `$AA` bit 6 does not stop recirculation of the 24-bit sound shift register (*Super Cobra* relies
+  on continuous recirculation), and `$AA` bit 7 gates a live shift output bit (*Frogger* bit-bangs
+  `$AA` bit 7 to synthesize tones above the 24-bit shift clock).
 
 ## How the BIOS is made
 
-The BIOS is 1 KB in the 8048. Games jump into it at many places, and `odemu-dev bios` lists them over
-the whole library, with what each is passed. With a dump of a developer's own console, `odemu-dev
-compare` runs each call again with ours from the same state and says where the two differ, hiding any
-value that could be the original's own bytes.
+The BIOS occupies `$000–$3FF` in the 8048. Games jump into it at many entry points, and
+`odemu-dev bios` lists those calls along with the registers passed. With a dump of a developer's
+own console, `odemu-dev compare` replays each call with our BIOS from the same machine state and
+reports any boundary difference, hiding any value that could leak the original's bytes.
 
 ### Listening to its sounds and tunes
 
-Most games' sound is the BIOS's: they start its tunes, or name one of its sounds. What the BIOS writes
-to the 8244 makes a sound, and the sound can be listened to. `odemu-dev notes` stops a game where it
-calls the BIOS's note routine, and plays the routine once for each value that games pass, from the same
-state; then it listens to the 8244, a bit at a time, and writes down what it heard: silence, noise or a
-tone, its shape, rate and volume, and how many frames the note lasts. From what was heard,
-`tools/sound-area.py` writes the BIOS's page of sounds and tunes ($300-$3FF) as our own source, with
-each place's sound and each tune's notes as a comment. The sounds and tunes are then the same as the
-original's, as heard, and the record says how each was found ([the BIOS](hw/bios.md#sound)).
+Most games play sound through the BIOS's tune player (`$1A2`) or single-sound routine (`$04B`).
+`odemu-dev notes` stops a game where it invokes the BIOS note routine, tests each argument value
+observed from games from the same state, and listens to the 8244 output bit by bit — recording
+silence, noise or tone, shift pattern, rate, volume, and frame duration. From those observations,
+`tools/sound-area.py` builds our sound and tune page (`$300–$3FF`) as source code with comments
+documenting every heard sound ([the BIOS](hw/bios.md#sound)).
 
-The places that games name overlap: a game may take a sound from the middle of a tune, or from a place
-where the original keeps code. Every byte had to agree with every place it is heard in, and they all
-did. Where our own code has to be (the doors that games jump to), the places around it sound different.
+Because game arguments overlap — a sound index can point into the middle of a tune — every shared
+byte had to match every context in which it is heard. Where our own entry-point trampolines must sit
+at fixed addresses, nearby unused offsets differ.
 
 ### What it shows
 
-The same goes for what the BIOS draws. Game select's prompt, SELECT GAME in a colour for each
-letter, was read off the screen, from what the original writes to the 8244 when it shows it, and is
-drawn by our own code with our own character set.
+The game-select prompt (`SELECT GAME`, with one colour per letter) was observed from what the
+original writes to the 8244 registers when displaying it, and is drawn by our own code using our
+own character set (`crates/odemu-core/src/charset.rs`).
 
-### Its time
+### Its timing
 
-Games read the 8244's beam position and set the CPU's timer, so a routine that gives the right
-values at the wrong time can still change a game. `odemu-dev taps` gives the time of every write and
-port access on both sides, and each routine was brought to the original's time where games show it,
-by its structure (a timed copy of the character pointer for the digits, the order of the interrupt's
-work) or by waiting the difference.
+Games poll the 8244 beam position and program the 8048 timer, so a routine that returns the right
+registers at the wrong cycle can still alter gameplay. `odemu-dev taps` logs the exact cycle of
+every external write and port access on both sides so routines can match the original's timing
+where games depend on it.
 
-## What it can show, and what it cannot
+## What this approach shows, and what it cannot
 
-- **What a game does not show is not there.** A routine that no game calls, or whose result no game
-  looks at, can be wrong or missing, and nothing here finds it.
-- **MAME is not a real console.** The 8244 is measured against MAME, and nobody here has compared odemu
-  with a real Odyssey².
-- **Games that read the BIOS's own bytes** (Robot City, Demon Attack, Killer Bees, Spider-Man) see ours.
+- **Behaviour that no game exercises is not covered.** A BIOS routine that no observed game calls,
+  or whose side effect no game inspects, can still differ.
+- **Closed-box probes measure MAME where real hardware was not probed directly.** Real-hardware
+  recordings were used to check frame timing and audio spectrum on representative games, but not
+  every edge case has been measured on physical silicon.
+- **Games that read raw BIOS bytes as data** (for example *Robot City*, *Demon Attack*, *Killer
+  Bees*, and *Spider-Man*) see our BIOS bytes rather than the original ROM.

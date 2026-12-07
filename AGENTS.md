@@ -1,7 +1,7 @@
 # odemu: rules for agents and humans
 
-odemu is a Magnavox Odyssey 2 emulator core in Rust, part of
-[emuforge](https://emuforge.org). Start from the
+odemu is a Magnavox Odyssey 2 and Philips Videopac emulator in Rust, part of
+[emuforge](https://emuforge.org), written from scratch. Start from the
 [harness](https://github.com/emuforge/harness): it has
 [the ten commandments](https://github.com/emuforge/harness/blob/main/guides/commandments.md)
 that every core keeps, the
@@ -9,7 +9,9 @@ that every core keeps, the
 emulator meets, the
 [rules](https://github.com/emuforge/harness/blob/main/guides/rules.md), how an
 emulator is
-[ported](https://github.com/emuforge/harness/blob/main/guides/porting.md), and
+[written from scratch](https://github.com/emuforge/harness/blob/main/guides/from-scratch.md),
+how a console's own program is
+[replaced](https://github.com/emuforge/harness/blob/main/guides/firmware.md),
 how it is tested with
 [movies](https://github.com/emuforge/harness/blob/main/guides/movies.md), and how
 [cores and front ends](https://github.com/emuforge/harness/blob/main/guides/frontends.md)
@@ -17,33 +19,32 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
 
 - `docs/status.md` says what works, `docs/features.md` which features there are,
   and `ROADMAP.md` what comes next. Keep them true.
-- `ATTRIBUTION.md` names what this derives from. Nothing is ported before its
-  license was checked and it is there. The base is source code and a test, and
-  its project is not contacted.
+- `ATTRIBUTION.md` names the documents and measurements odemu rests on. Do not
+  read the source code of any other Odyssey², Videopac, 8048, or 8244/8245
+  emulator.
 
 ## Code
 
-- Every crate has `#![forbid(unsafe_code)]`. A crate that cannot is named here,
-  with the reason, and each `unsafe` block says why it is sound.
+- Every crate has `#![forbid(unsafe_code)]`, except:
+  - `apps/odemu`, which uses `#![deny(unsafe_code)]` solely for Android's
+    `#[unsafe(no_mangle)] fn android_main` entry point.
+  - `apps/odemu-libretro`, which delegates its C ABI exports to `forge_libretro::export!`.
 - `crates/odemu-core` is a core that others build on, through emuforge's own
   interface. It has no code for libretro or any other front end. Its settings are
   data. A game can be unloaded and another loaded, and several cores can run at
   once.
 - It is published as one binary for each platform: standalone, `--core`, a library
-  with the C API, and a libretro core. How it is started decides which. The modes
-  the app's [basics](https://github.com/emuforge/harness/blob/main/guides/frontends.md#the-basics),
+  with the C API, and a libretro core. The app's
+  [basics](https://github.com/emuforge/harness/blob/main/guides/frontends.md#the-basics),
   the menu, the wrapping and the button mapping are forge's, and odemu has none of its own.
-  The core only gives its controllers and
-  their default mapping, as data. The menu overlay is on in standalone mode only.
+  The core only gives its controllers and their default mapping, as data. The menu overlay
+  is on in standalone mode only.
 - The core has the
   [base](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-base)
-  and stays pure. If it is a stepped core, that has rewind and fast forward, from
-  forge. Anything else (HD textures, shaders, frame rate changes, cheats) is an
+  and stays pure. Anything else (HD textures, shaders, frame rate changes, cheats) is an
   [extra](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras):
   welcome as an optional crate that plugs in, here in `extras/<name>` or elsewhere.
-  Nothing in `crates/` depends on it. One that an owner adds is a workspace member that
-  the app has through a Cargo feature that is on by default, and is in every build that is
-  published; any other has its own workspace and lock file.
+  Nothing in `crates/` depends on it.
 - There is one
   [standard build](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-standard-build),
   and its speed is measured automatically. No Cargo feature or environment
@@ -62,8 +63,8 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
   feature, with forge's `forge-firmware`
   ([how](https://github.com/emuforge/harness/blob/main/guides/firmware.md)). It is never disassembled,
   none of its bytes are in the repository, and every change to the replacement says what was seen.
-- No guessed behavior: a comment says what it rests on (the base, a hardware
-  test, a document).
+- No guessed behavior without saying so: a comment says what each rule rests on (a document,
+  a closed-box measurement, or a guess).
 - `//!` on every module and `///` on every public item. Comments say what is
   true now, not how it came to be.
 
@@ -71,16 +72,10 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
 
 - Named as a sentence that must be true. A fix has a test that fails without it.
   No test is weakened to make a check pass.
-- A ported part is done when it agrees with the base: traces, hashes of the
-  picture, and movies. Test programs are in git only with a license that
-  allows it, which goes beside them.
+- Test programs are in git only with a license that allows it, which goes beside them.
 - A test that needs a person's own game passes, with a printed note, when it is
   not there.
-
-- The port is
-  [compared with its base](https://github.com/emuforge/harness/blob/main/guides/playbooks/compare-with-base.md),
-  and the app is
-  [tested as a player sees it](https://github.com/emuforge/harness/blob/main/guides/playbooks/test-app.md).
+- The app is [tested as a player sees it](https://github.com/emuforge/harness/blob/main/guides/playbooks/test-app.md).
 
 ## Working
 

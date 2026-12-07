@@ -30,22 +30,21 @@ const X0: i32 = 10;
 /// The television standard, which is the chip: 8244 or 8245.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Video {
-    /// The 8244: 262 lines of 228 colour-carrier cycles.
+    /// The 8244 (NTSC): 263 lines of 455 ticks (20 ticks per CPU machine cycle).
     #[default]
     Ntsc,
-    /// The 8245: 312 lines of 64 µs.
+    /// The 8245 (PAL): 313 lines of 456 ticks (18 ticks per CPU machine cycle).
     Pal,
 }
 
 impl Video {
     /// Ticks of the chip's clock in a machine cycle of the CPU, in a line, and lines in a frame.
     ///
-    /// NTSC: a tick is half a cycle of the colour carrier (7.16 MHz). The CPU's crystal is 1.5 times
-    /// the carrier and a machine cycle is 15 of its periods, so 20 ticks. A line is 228 carrier
-    /// cycles, 456 ticks.
+    /// NTSC (8244): 20 ticks per CPU cycle, 455 ticks per line (227.5 colour-carrier cycles),
+    /// 263 lines per frame (measured in MAME).
     ///
-    /// PAL: a tick is one period of the 17.73 MHz crystal (4 times the carrier). The CPU's clock is a
-    /// third of it and a machine cycle 15 of those, 45 ticks; a line of 64 µs is 1135 ticks.
+    /// PAL (8245): 18 ticks per CPU cycle, 456 ticks per line, 313 lines per frame (measured in
+    /// MAME).
     #[must_use]
     pub const fn timing(self) -> (u64, u64, u64) {
         match self {

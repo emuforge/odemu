@@ -1,67 +1,68 @@
 # Sound
 
-The 8244 (the 8245 on PAL) makes the Odyssey²'s sound: a 24-bit shift register, played one bit
-at a time at one of two rates, with a volume from 0 to 15, and noise. There is one voice. odemu
+The Intel 8244 (NTSC) and 8245 (PAL) contain a single-voice sound generator: a 24-bit shift
+register clocked at one of two rates, with 16 linear volume levels and a 16-bit noise mode. odemu
 emulates it in `crates/odemu-core/src/sound.rs`.
 
 ## The registers
 
 | Register | What it does |
 |---|---|
-| $A7, $A8, $A9 | The shift register: $A9's bit 0 is played first, then up to $A7's bit 7 |
-| $AA bits 0-3 | The volume, linear |
-| $AA bit 4 | Noise |
-| $AA bit 5 | The fast rate: four times the slow one |
-| $AA bit 6 | Nothing seen (below) |
-| $AA bit 7 | Sound on |
-| $A0 bit 2 | An interrupt, and the status register's bit 2, every 24 bits |
+| `$A7`, `$A8`, `$A9` | 24-bit shift register: `$A9` bit 0 is shifted out first, up to `$A7` bit 7 |
+| `$AA` bits 0–3 | Linear volume (`0` silent to `15` full) |
+| `$AA` bit 4 | Noise mode (`1` = 16-bit LFSR) |
+| `$AA` bit 5 | Shift rate (`0` = 16 lines/bit, `1` = 4 lines/bit) |
+| `$AA` bit 6 | Recirculation bit in Dan Boris's spec; no effect observed (below) |
+| `$AA` bit 7 | Sound output gate (`1` = on, `0` = silent) |
+| `$A0` bit 2 | Enables `/INT` and `$A1` bit 2 every 24 shifted bits |
 
 ## What was measured, and how
 
-Dan Boris's document (4.10) gives the registers. The rest was measured in MAME, run as a
-closed box with the BIOS from a dump of a developer's own console, and test programs of our own
-in `tools/probe/sound/`. `tools/sound-probe.sh NAME` plays one in MAME and in odemu and compares
-their bits (its first lines say what it needs). In every test program below, odemu plays the
-same bits as MAME.
+Dan Boris's *Odyssey 2 Technical Specs* (section 4.10) documents the registers. Behaviour was
+verified with our own test programs (`tools/probe/sound/`) run in MAME (as a closed box) and in
+odemu via `tools/sound-probe.sh`:
 
-- **Order and rate** (snd1, snd2): the register is played from $A9's bit 0 to $A7's bit 7, and
-  round again. A bit lasts 16 lines, and 4 at the fast rate: MAME's bit is 1016.9 µs and 254.2 µs
-  on NTSC (983.4 Hz and 3933.6 Hz, Dan Boris's 983 Hz and 3933 Hz), and 1028.5 µs and 257.1 µs on
-  PAL (`videopac`). Ours is 16 and 4 of our lines.
-- **Volume** (snd9): 16 even steps, 0 silent.
-- **The register goes round all the time** (snd141, snd142): with the sound off, it is where it
-  would be if it had played.
-- **Every 24 bits it needs service** (snd7a, snd8a-d): with the sound on or off, and whatever was
-  written to the register meanwhile: a write does not start the count again. The status
-  register's bit 2 shows it only while $A0's bit 2 is set, and reading the status register
-  clears it.
-- **Noise** (snd4-6, snd10a-c, snd12, n1-n5): the register's low 16 bits become a generator.
-  As they move down, bit 15 takes bit 0 xor bit 5 (x^16 + x^5 + 1), and bit 0 is played. A
-  register of 0 stays silent (snd4, snd6), and the high 8 bits are never played (n2). Noise
-  turned on goes on from what the register holds (snd10a), and on at the fast rate from where it
-  was (snd10c).
+- **Shift order and rates** (`snd1`, `snd2`): bits shift out from `$A9.0` toward `$A7.7` and wrap
+  around. Each bit lasts **16 scanlines** at the slow rate (~983.4 Hz NTSC, ~972.3 Hz PAL) and
+  **4 scanlines** at the fast rate (~3933.6 Hz NTSC, ~3889.1 Hz PAL), matching Dan Boris's 983 Hz
+  and 3933 Hz figures.
+- **Volume** (`snd9`): 16 even linear steps (`0` silent to `15` full).
+- **Continuous shifting** (`snd141`, `snd142`): the shift register keeps advancing even while
+  `$AA.7 = 0`, and its latched output bit (`bit`) stays live while shifting. When a game re-enables
+  `$AA.7 = 1`, the live bit is heard immediately without waiting for the next shift edge. Games
+  such as *Frogger* exploit this by loading all-1s into `$A7–$A9` and toggling `$AA.7` directly in
+  a CPU loop to synthesize tones above the 4-line shift clock.
+- **24-bit service flag** (`snd7a`, `snd8a–d`): set every 24 shifted bits whether sound is on or
+  off, and not reset by writes to `$A7–$A9`. Exposed on `$A1.2` and `/INT` while `$A0.2 = 1`, and
+  cleared when `$A1` is read.
+- **Noise** (`snd4–6`, `snd10a–c`, `snd12`, `n1–n5`): the low 16 bits act as a linear-feedback
+  shift register where bit 15 receives `bit 0 xor bit 5` (`x^16 + x^5 + 1`) and bit 0 is shifted
+  out. An all-zero low 16 bits stays silent (`snd4`, `snd6`), and the high 8 bits are not shifted
+  out (`n2`).
 
-### Bit 6
+### `$AA` bit 6
 
-Dan Boris's document calls $AA's bit 6 recirculation: with it clear, the register would be
-played once and the sound would stop. In MAME it changes nothing (snd3 plays as snd1). The BIOS
-of a developer's own console sets it for some notes and not for others. odemu does as MAME does,
-because of a game: with the bit clear meaning "once", Super Cobra's engine sound stops after the
-first explosion and its explosions are cut short, while with the bit doing nothing its sound has
-the same shape as MAME's, frame by frame, for 30 seconds of play.
+Dan Boris's document describes `$AA.6` as recirculation (when clear, the register would play once
+and stop). In MAME, bit 6 has no effect (`snd3` plays identically to `snd1`), and real games such
+as *Super Cobra* require continuous recirculation even when `$AA.6 = 0` so the engine sound does
+not cut out after explosions. odemu recirculates regardless of bit 6.
+
+## Sub-scanline sampling
+
+`Vdc::run_to` advances the shift clock once at the end of each scanline (`Sound::tick_line`) and
+samples the gated output level **3 times per scanline** (`SAMPLES_PER_LINE = 3`):
+
+- NTSC: `15,734.26 Hz × 3 ≈ 47,202.8 Hz`
+- PAL: `15,556.56 Hz × 3 ≈ 46,669.7 Hz`
+
+Sampling three times per line preserves sub-scanline `$AA.7` toggles (such as *Frogger*'s intro
+music) and matches standard 48 kHz output closely enough that `forge-app`'s linear resampler
+preserves the upper harmonics without muffling them.
 
 ## What is not known
 
-- **The line's length.** MAME's NTSC line is 455 dots of the 8244's clock (the NTSC standard's
-  227.5 cycles of the colour carrier) and its frame 263 lines; ours are 456 dots and 262 lines.
-  On PAL, MAME's line is 456 dots of a 7.094 MHz clock and its frame 313 lines; ours is 64 µs
-  (1135 ticks of 17.73 MHz) and 312 lines. Our sound is so 0.2% lower than MAME's, which nobody
-  can hear, and a game's tunes 0.2% longer. Which is right is a question for the picture's timing
-  as a whole, and is open.
-- **What the high 8 bits hold after noise.** Turned back to a tone without a write, MAME plays
-  24 bits that hold the last ones played (n5). odemu leaves the high 8 bits as they were. No game
-  is known to do this.
-- **The status bit while $A0's bit 2 is clear:** whether it is set and only hidden, and so shows
-  when the bit is set later. odemu keeps it and shows it then.
-- **The real console.** All of this is MAME's behaviour, and the BIOS's own tunes are played by
-  our BIOS ([bios.md](bios.md)). Nobody here has heard a real Odyssey² beside odemu.
+- **High 8 bits after leaving noise mode:** MAME leaves the last played bits in the upper 8 bits
+  when switching from noise back to tone without a write (`n5`); odemu leaves the upper 8 bits
+  unchanged. No game is known to rely on this.
+- **Service flag while `$A0.2 = 0`:** whether hardware suppresses latching the flag when `$A0.2` is
+  clear or only masks its visibility; odemu latches it and exposes it if `$A0.2` is later set.
