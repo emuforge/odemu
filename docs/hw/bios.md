@@ -53,6 +53,17 @@ Found with `odemu-dev bios GAME --calls N` and `handoff`, over the library (131 
 | $1B0 | 10 | Prints into the update queue (below): Football gives it R0 = $3E, R1 = $51, R3 = X, R4 = Y, R5, R6, and gets records for 4 characters at $70-$7F; sets bit 7 of the flags, port 1 for the 8244, A = the flags. Not understood yet |
 | $3EA | 42 | Puts a character: R0 its slot in the 8244, R3 X, R4 Y, R5 its number, R6 its colour (bits 1 to 3). The 8244's pointer is number × 8 − Y/2, in 9 bits (the 8244's rule, `vdc.md`); at a quad's first character, Y and X go to all four. Then R0 is the next slot |
 
+### Sound
+
+Most games' sound is the BIOS's: 93 of the 131 start its tunes ($1A2), and 67 play single sounds
+through $04B, from frames 1 to 1500 of a scripted run (`odemu-dev bios`).
+
+- **$04B** is jumped to from the cartridge's $40A work, in the interrupt, register bank 0. It
+  writes $AA, $A7, $A8, $A9 and $AA again, and takes the sound from R2: a place in a 256-byte area
+  of the BIOS that holds sounds, four bytes each, for the four writes (seen with `odemu-dev notes
+  --vary R2`). A and the other registers change nothing. The games pass 113 different places, many of them not multiples
+  of 4. Ours does nothing yet.
+
 ### The update queue
 
 The 8244 refuses writes to its objects while they are shown, so the BIOS keeps updates in the

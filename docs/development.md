@@ -31,6 +31,18 @@ odemu-dev compare GAME --firmware DUMP --frames 2400
 
 Over many games, forge's `tools/firmware.py` ranks the routines by how many games ours changes.
 
+`odemu-dev notes GAME --vary R2 --values 18,1C,...` stops where the game first jumps to the BIOS's
+note routine and tries it with each value: what the 8244 then sounds like (silent, noise, or a
+tone's period in bits), its rate and volume, and how long the note lasts. Give only values that
+games are seen to pass (`odemu-dev bios GAME --calls N`). A tone's bits are shown (`--shape`) only
+for our BIOS, as the dump's can be its own bytes.
+
+## The sound
+
+`tools/sound-probe.sh NAME` plays one of our test programs in `tools/probe/sound/` in MAME and in
+odemu, and compares the bits of their sound; its first lines say what it needs. `docs/hw/sound.md`
+says what each one shows.
+
 ## This documentation
 
 It is the Markdown in `docs/`, and emuforge.org makes the pages. The harness says

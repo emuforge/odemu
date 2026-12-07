@@ -4,6 +4,7 @@
 
 #[cfg(feature = "firmware")]
 mod compare;
+mod notes;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -34,6 +35,13 @@ usage: odemu-dev COMMAND GAME [options]
            (iram, xram, vdc) the 8 bytes there before each, and after it on each side
   handoff  the state when the cartridge first runs after power on: the CPU, its RAM, the RAM
            and the 8244's registers; with --only ADDR, when the CPU first reaches ADDR
+  notes    the BIOS's note routine (--only, default $04B) with each A in --values (hexadecimal, with
+           commas: only values that games are seen to pass), from the first time the game jumps or
+           calls there: the sound that the 8244 then makes (silent, noise, or a tone
+           its period in bits and how many are high), its rate and volume, and R3, R4 (bank 0) and the flags at $3F after it.
+           Measured from the sound, never from the bytes written; with --firmware the dump's,
+           without it ours. --vary R0 to R7 puts the value in that register of the bank in use
+           instead of A. --shape shows a tone's bits, only with our BIOS
   regs     the 8244's registers after the frames, as hexadecimal
   charset  `odemu-dev charset FILE`: writes our character set as the 8244's 512 bytes, for a
            reference emulator that needs a file in the chip's place
@@ -63,6 +71,9 @@ struct Options {
     from: Option<usize>,
     only: Option<u32>,
     watch: Option<(String, u32)>,
+    vary: Option<u8>,
+    values: Vec<u8>,
+    shape: bool,
 }
 
 fn parse_holds(text: &str) -> Result<Vec<(usize, usize, Input)>, String> {
@@ -121,6 +132,9 @@ fn parse(args: &[String]) -> Result<Options, String> {
         from: None,
         only: None,
         watch: None,
+        vary: None,
+        values: Vec::new(),
+        shape: false,
     };
     let mut i = 0;
     while i < args.len() {
@@ -134,6 +148,26 @@ fn parse(args: &[String]) -> Result<Options, String> {
                     .collect::<Result<_, _>>()?
             }
             "--out" => o.out = Some(value()?),
+            "--values" => {
+                o.values = value()?
+                    .split(',')
+                    .map(|v| u8::from_str_radix(v.trim_start_matches('$'), 16))
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| "--values XX,YY (hexadecimal)")?
+            }
+            "--shape" => o.shape = true,
+            "--vary" => {
+                let v = value()?;
+                o.vary = match v.as_str() {
+                    "A" => None,
+                    r => Some(
+                        r.strip_prefix('R')
+                            .and_then(|n| n.parse().ok())
+                            .filter(|&n: &u8| n < 8)
+                            .ok_or("--vary A or R0 to R7")?,
+                    ),
+                }
+            }
             "--hold" => o.holds.extend(parse_holds(&value()?)?),
             "--only" => {
                 o.only = Some(
@@ -521,6 +555,45 @@ fn main() -> ExitCode {
             dump("iram", &cpu.ram[..64]);
             dump("xram", &console.bus.ram);
             dump("vdc ", &console.bus.vdc.regs);
+            Ok(())
+        }
+        "notes" => {
+            let at = options.only.unwrap_or(0x04B);
+            let mut frame = 1;
+            let mut until = console.begin_frame(held(&options, frame));
+            let mut last = 0u16;
+            // The first entry from the cartridge, not a way through from inside the BIOS.
+            while u32::from(console.cpu.pc) != at || last < 0x400 {
+                last = console.cpu.pc;
+                if frame > options.frames {
+                    eprintln!("the game did not reach ${at:03X} in {} frames", options.frames);
+                    return ExitCode::FAILURE;
+                }
+                if console.cpu.cycles() >= until {
+                    console.end_frame();
+                    frame += 1;
+                    until = console.begin_frame(held(&options, frame));
+                }
+                console.step();
+            }
+            println!("${at:03X} first reached in frame {frame}");
+            if options.values.is_empty() {
+                eprintln!("notes needs --values: the values that games are seen to pass");
+                return ExitCode::FAILURE;
+            }
+            if options.shape && options.firmware.is_some() {
+                eprintln!("--shape is only for our BIOS: the dump's shapes can be its own bytes");
+                return ExitCode::FAILURE;
+            }
+            for &value in &options.values {
+                let n = notes::note(&console, value, options.vary, options.shape);
+                let cycles =
+                    n.cycles.map_or("did not return".to_string(), |c| format!("{c} cycles"));
+                println!(
+                    "A={value:02X}: {:54} R3={:02X} R4={:02X} $3F={:02X} wrote {:5} {cycles}",
+                    n.sound, n.r3, n.r4, n.flags, n.wrote
+                );
+            }
             Ok(())
         }
         "regs" => {
