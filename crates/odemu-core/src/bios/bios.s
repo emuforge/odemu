@@ -495,33 +495,34 @@ char_pointer_2:
 
         org $200
 put_char_2:
-        call char_pointer
         mov a,r4
         movx @r0,a
         inc r0
-        mov a,r3
+        ; X, and X moves on by 8: for a single character, and in a quad only at its first
+        ; character, as the 4 share their X (seen: the original skips the others' X).
+        mov a,r0
+        add a,#$C0
+        jnc .x
+        mov a,r0
+        anl a,#$0F
+        xrl a,#1
+        jz .x
+        inc r0
+        jmp .pointer
+.x:     mov a,r3
         movx @r0,a
         inc r0
+        add a,#8
+        mov r3,a
+        ; The pointer and colour last, so that the flags are $14B's, as the original leaves them.
+.pointer:
+        call char_pointer
         mov a,r5
         movx @r0,a
         inc r0
         mov a,r6
         movx @r0,a
         inc r0
-        ; X moves on by 8, but not inside a quad, whose characters share their place.
-        mov a,r0
-        add a,#$C0
-        jnc .single
-        mov a,r0
-        anl a,#$0F
-        xrl a,#4
-        jnz .done
-.single:
-        mov a,r3
-        add a,#8
-        mov r3,a
-.done:  mov a,r6
-        clr c
         ret
 
         org $2CA
