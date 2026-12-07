@@ -183,7 +183,9 @@ fill:   movx @r0,a
         djnz r2,fill
         ret
 
-; ---- $176: waits for the next frame's interrupt to have been served. A and the registers stay.
+; ---- $176: waits for the next frame's interrupt to have been served, with interrupts on (seen:
+; a game that calls it with them off gets them on, and one V-blank already waiting is the frame).
+; A and the registers stay.
         org $176
 wait_frame:
         jmp wait_frame_2
@@ -237,6 +239,11 @@ irq_2:  orl p1,#$10
 
         org $265
 vblank_2:
+        ; The collision register into $3D (seen: the original's V-blank work reads it first).
+        mov r1,#VDC_COLLIDE
+        movx a,@r1
+        mov r1,#COLLIDED
+        mov @r1,a
         ; F1 tells the program that a frame has passed (seen: set by the V-blank work).
         clr f1
         cpl f1
@@ -252,20 +259,17 @@ vblank_2:
         cpl a
         jmp CART_NOTE
 .wait:  jmp irq_end
-        ; The update queue: records down from $7F, each a count, an address, and the data under
-        ; them, last first; a count of 0 ends it. The objects are hidden while it is written, and
-        ; the display's bits of $A0 wait in the flags' bits 5 and 3 meanwhile.
-.flush: mov r1,#VDC_CONTROL
-        movx a,@r1
-        anl a,#$28
-        orl a,@r0
+        ; The update queue, as $089 writes it: display off, copy mode, records down from $7F (a
+        ; count, an address and the data under them, last first) until a count of 0, then the
+        ; display on (as the original does, whatever it was) and bit 7 of the flags cleared.
+.flush: anl a,#$7F
         mov @r0,a
+        mov r1,#VDC_CONTROL
         movx a,@r1
         anl a,#$D7
         movx @r1,a
-        ; Copy mode: reads from the RAM, writes to the 8244.
+        orl p1,#$58
         anl p1,#$E7
-        orl p1,#$40
         mov r0,#$7F
 .record:
         movx a,@r0
@@ -282,18 +286,11 @@ vblank_2:
         djnz r2,.byte
         jmp .record
 .flushed:
-        anl p1,#$BF
-        orl p1,#$10
-        mov r1,#FLAGS
-        mov a,@r1
-        anl a,#$28
-        mov r2,a
-        mov a,@r1
-        anl a,#$57
-        mov @r1,a
+        orl p1,#$58
+        anl p1,#$B7
         mov r1,#VDC_CONTROL
         movx a,@r1
-        orl a,r2
+        orl a,#$28
         movx @r1,a
         jmp .tune
 
@@ -354,13 +351,16 @@ sound_2:
         mov r2,a
         jmp irq_end
 
-        org $03B
-; The frame counter goes from 0 to 59 and round again (seen in the original's V-blank work:
-; Armored Encounter, $3E from $3B to 0).
+        org $0D6
+; The frame counter's low 6 bits go from 0 to 59 and round again, its bits 7 and 6 kept (seen in
+; the original's V-blank work: $3B to 0, $7B to $40, $BB to $80).
 vblank_wrap:
         mov a,@r0
-        xrl a,#60
+        anl a,#$3F
+        xrl a,#$3C
         jnz .counted
+        mov a,@r0
+        anl a,#$C0
         mov @r0,a
 .counted:
         inc r0
@@ -440,9 +440,10 @@ beep:   mov r0,#FLAGS
         mov a,#$56
         jmp tune
 
-        org $23C
+        org $08C
 wait_frame_2:
         clr f1
+        en i
 .wait:  jf1 .done
         jmp .wait
 .done:  ret
@@ -716,44 +717,44 @@ pos:    movd p5,a
         db $00     ; $00 sound $00: tone 24 bits 111111111111000000000000 slow, volume 15; tune: end
         db $0F
         db $FF
-        db $8F
+        db $CF
         db $03     ; $04 sound $04: tone 12 bits 111111000000             slow, volume 15
         db $F0
         db $3F
-        db $8F
+        db $CF
         db $0F     ; $08 sound $08: tone  8 bits 11110000                 slow, volume 15
         db $0F
         db $0F
-        db $8F
+        db $CF
         db $1C     ; $0C sound $0C: tone  6 bits 111000                   slow, volume 15
         db $71
         db $C7
-        db $8F     ; $0F sound $0F: silent
+        db $CF     ; $0F sound $0F: silent
         db $33     ; $10 sound $10: tone  4 bits 1100                     slow, volume 15
         db $33
         db $33
-        db $8F
+        db $CF
         db $03     ; $14 sound $14: tone 12 bits 111111000000             fast, volume 15
         db $F0
         db $3F
-        db $AF
+        db $EF
         db $0F     ; $18 sound $18: tone  8 bits 11110000                 fast, volume 15
         db $0F
         db $0F
-        db $AF
+        db $EF
         db $1C     ; $1C sound $1C: tone  6 bits 111000                   fast, volume 15
         db $71
         db $C7
-        db $AF
+        db $EF
         db $33     ; $20 sound $20: tone  4 bits 1100                     fast, volume 15
         db $33     ; $21 sound $21: silent
         db $33
-        db $AF
+        db $EF
         db $55     ; $24 sound $24: tone  2 bits 10                       fast, volume 15
         db $55     ; $25 sound $25: silent
         db $55
-        db $AF
-        db $00     ; $28 sound $28: silent
+        db $EF
+        db $90     ; $28 sound $28: silent
         db $00
         db $00
         db $00
@@ -762,15 +763,15 @@ pos:    movd p5,a
         db $56     ; $2E sound $2E: noise from 1100101011111011         slow, volume 13; tune: $AA = $9F for 22 frames
         db $DF
         db $53     ; $30 tune: $AA = $9D for 19 frames
-        db $9D
+        db $DD
         db $50     ; $32 sound $32: noise from 1011001001011011         slow, volume  8; tune: $AA = $9A for 16 frames
         db $DA
         db $4D     ; $34 tune: $AA = $98 for 13 frames
-        db $98
+        db $D8
         db $4A     ; $36 tune: $AA = $95 for 10 frames
-        db $95
+        db $D5
         db $47     ; $38 sound $38: silent; tune: $AA = $92 for 7 frames
-        db $92
+        db $D2
         db $21     ; $3A tune: rest for 1 frames
         db $00     ; $3B tune: end
         db $92     ; $3C tune: sound $20 for 18 frames
@@ -778,13 +779,13 @@ pos:    movd p5,a
         db $4A     ; $3E sound $3E: tone 24 bits 010010101011001101010010 fast, volume 11; tune: $AA = $8D for 10 frames
         db $CD
         db $52     ; $40 tune: $AA = $AB for 18 frames
-        db $AB     ; $41 sound $41: silent
+        db $EB     ; $41 sound $41: silent
         db $4A     ; $42 sound $42: tone 24 bits 010010101001001101010010 fast, volume  7; tune: $AA = $89 for 10 frames
         db $C9     ; $43 sound $43: silent
         db $52     ; $44 sound $44: tone 24 bits 010100101110011101001010 slow, volume  5; tune: $AA = $A7 for 18 frames
         db $E7
         db $4A     ; $46 tune: $AA = $85 for 10 frames
-        db $85
+        db $C5
         db $21     ; $48 sound $48: silent; tune: rest for 1 frames
         db $00     ; $49 tune: end
         db $85     ; $4A tune: sound $04 for 5 frames
@@ -824,11 +825,11 @@ pos:    movd p5,a
         db $4D     ; $6C sound $6C: noise from 0001001010111011         slow, volume 10; tune: $AA = $9D for 13 frames
         db $DD
         db $48     ; $6E tune: $AA = $9A for 8 frames
-        db $9A
+        db $DA
         db $44     ; $70 tune: $AA = $95 for 4 frames
-        db $95
+        db $D5
         db $42     ; $72 tune: $AA = $93 for 2 frames
-        db $93
+        db $D3
         db $21     ; $74 tune: rest for 1 frames
         db $00     ; $75 tune: end
         db $00
@@ -839,7 +840,7 @@ pos:    movd p5,a
         db $00     ; $7B sound $7B: silent
         db $00
         db $00
-        db $00
+        db $20
         org $380
         db $00
         db $00     ; $81 sound $81: noise from 1001100100010000         fast, volume 13
@@ -869,7 +870,7 @@ pos:    movd p5,a
         db $27     ; $9A sound $9A: silent
         db $AA
         db $00     ; $9C sound $9C: silent
-        db $00
+        db $08
         db $A9     ; $9E sound $9E: tone 24 bits 010001010100100010010101 slow, volume 11
         db $12     ; $9F sound $9F: silent
         db $A2     ; $A0 sound $A0: tone 24 bits 010011001101001101000101 fast, volume  5
@@ -887,22 +888,22 @@ pos:    movd p5,a
         db $AE     ; $AC sound $AC: silent
         db $95
         db $00
-        db $00     ; $AF sound $AF: silent
+        db $39     ; $AF sound $AF: silent
         db $00
         org $3B3
         db $0F
         db $A8     ; $B4 sound $B4: silent
-        db $BA
+        db $FA
         db $00     ; $B6 sound $B6: silent
-        db $00
+        db $0F
         db $00     ; $B8 sound $B8: noise from 0001010100010010         fast, volume  9
         db $48     ; $B9 sound $B9: silent
         db $A8     ; $BA sound $BA: silent
         db $B9     ; $BB sound $BB: tone 24 bits 110001001110000010011101 slow, volume  7
         db $07     ; $BC sound $BC: silent
         db $23
-        db $87
-        db $00
+        db $C7
+        db $69
         db $00
         db $00
         db $00     ; $C2 sound $C2: noise from 1001011101100011         fast, volume 13
@@ -910,11 +911,11 @@ pos:    movd p5,a
         db $E9     ; $C4 sound $C4: silent
         db $BD     ; $C5 sound $C5: silent
         db $83     ; $C6 sound $C6: silent
-        db $00
-        db $00     ; $C8 sound $C8: silent
-        db $00
+        db $10
+        db $1F     ; $C8 sound $C8: silent
+        db $0F
         db $00     ; $CA sound $CA: silent
-        db $00
+        db $F0
         db $00     ; $CC sound $CC: noise from 1000100010000000         fast, volume 12
         db $01
         db $11
@@ -924,7 +925,7 @@ pos:    movd p5,a
         db $37     ; $D2 sound $D2: noise from 0111010111101000         fast, volume 10
         db $17     ; $D3 sound $D3: silent
         db $AE     ; $D4 sound $D4: silent
-        db $BA     ; $D5 sound $D5: noise from 0011100001110110         fast, volume  6
+        db $FA     ; $D5 sound $D5: noise from 0011100001110110         fast, volume  6
         db $6E     ; $D6 sound $D6: noise from 0110111100111000         slow, volume  6
         db $1C     ; $D7 sound $D7: silent
         db $F6     ; $D8 sound $D8: tone 24 bits 110101100110101101101111 fast, volume 13
@@ -949,7 +950,7 @@ pos:    movd p5,a
         db $18     ; $EC sound $EC: noise from 0100101100011111         fast, volume  9
         db $F8
         db $D2
-        db $B9     ; $EF sound $EF: silent
+        db $F9     ; $EF sound $EF: silent
         db $00
         db $90     ; $F1 sound $F1: tone 24 bits 000100001100000000001001 fast, volume 11
         db $03     ; $F2 sound $F2: silent
@@ -962,7 +963,7 @@ pos:    movd p5,a
         db $53     ; $F9 sound $F9: tone 24 bits 111000001111000011001010 slow, volume  6
         db $0F     ; $FA sound $FA: silent
         db $07     ; $FB sound $FB: silent
-        db $86     ; $FC sound $FC: noise from 0010011000001111         fast, volume  5
+        db $C6     ; $FC sound $FC: noise from 0010011000001111         fast, volume  5
         db $F0     ; $FD sound $FD: silent
         db $64     ; $FE sound $FE: silent
-        db $B5     ; $FF sound $FF: noise from 1111000000000000         fast, volume 15
+        db $F5     ; $FF sound $FF: noise from 1111000000000000         fast, volume 15

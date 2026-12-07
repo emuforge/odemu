@@ -45,6 +45,8 @@ pub struct Note {
     /// $38 to $3F.
     pub queue: [u8; 32],
     pub iram: [u8; 8],
+    /// The 8244's $A0.
+    pub control: u8,
 }
 
 /// Listens to `console`'s 8244 from now on: what it plays, and the registers that make it.
@@ -200,5 +202,6 @@ pub fn note(
         bank: std::array::from_fn(|r| console.cpu.register(r as u8)),
         queue: console.bus.ram[0x60..0x80].try_into().unwrap_or_default(),
         iram: console.cpu.ram[0x38..0x40].try_into().unwrap_or_default(),
+        control: console.bus.vdc.read(0xA0),
     }
 }

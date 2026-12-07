@@ -18,6 +18,7 @@ VDC_SOUND       equ $A7
 VDC_SOUND_CTRL  equ $AA
 
 ; The CPU's RAM that the BIOS keeps.
+COLLIDED        equ $3D     ; the collision register, read in each V-blank
 FRAMES          equ $3E     ; counted up once a frame
 FLAGS           equ $3F     ; bit 6: a tune plays; bit 7: set by $134
 

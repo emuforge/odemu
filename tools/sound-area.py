@@ -15,8 +15,9 @@ console (docs/development.md). docs/hw/bios.md says how they were made. As run:
     tools/sound-area.py sounds.txt tunes.txt
 
 A place's sound is four bytes from the place on: $A7, $A8, $A9 and $AA. What a listener cannot
-hear is left out: bit 6 of $AA (it does nothing), $A7 of a noise (only the low 16 bits are
-played), what a silent place holds, and the low four bits of a tune's end. A tune's command is
+hear is left out: $A7 of a noise (only the low 16 bits are played), what a silent place holds
+but its $AA, and the low four bits of a tune's end. Bit 6 of $AA, which does nothing to the sound,
+comes from bank 0's R2, which the routine leaves holding what $AA got. A tune's command is
 one byte, with a second for the place of a sound or the value of $AA:
 
     0x         the tune ends
@@ -52,7 +53,7 @@ def put(offset, byte, mask, source):
 
 
 LINE = re.compile(r'([0-9A-F]{2}): (.*?)\s+= ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2}) ([0-9A-F]{2})'
-                  r'\s+R3=(\w\w) R4=(\w\w) \$3F=(\w\w) wrote (\w*)')
+                  r'\s+R3=(\w\w) R4=(\w\w) \$3F=(\w\w) wrote (\w*)(?:.*R2=(\w\w))?')
 
 sounds = {}
 for line in open(sys.argv[1]):
@@ -62,6 +63,9 @@ for line in open(sys.argv[1]):
     place, heard = int(m[1], 16), m[2]
     aa, a7, a8, a9 = (int(m[i], 16) for i in (3, 4, 5, 6))
     starts.setdefault(place, []).append(f"sound ${place:02X}: {heard.strip()}")
+    # After the call, bank 0's R2 holds what $AA got, bit 6 too (seen: the original leaves it so).
+    if m[11]:
+        put(place + 3, int(m[11], 16), 0xFF, f"sound ${place:02X} (R2)")
     if heard.startswith('silent'):
         continue
     if heard.startswith('tone'):
@@ -93,7 +97,7 @@ for line in open(sys.argv[2]):
         starts.setdefault(place, []).append(f"tune: sound ${from_place:02X} for {frames} frames")
     elif step == 2:
         put(place, 0x40 | frames, 0xFF, source)
-        put(place + 1, aa, 0xBF, source)
+        put(place + 1, int(m[11], 16) if m[11] else aa, 0xFF if m[11] else 0xBF, source)
         starts.setdefault(place, []).append(f"tune: $AA = ${aa:02X} for {frames} frames")
     elif step == 1:
         put(place, 0x20 | frames, 0xFF, source)

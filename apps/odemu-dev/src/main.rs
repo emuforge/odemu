@@ -715,13 +715,18 @@ fn main() -> ExitCode {
                     let cycles =
                         n.cycles.map_or("did not return".to_string(), |c| format!("{c} cycles"));
                     let r: Vec<String> = n.bank.iter().map(|v| format!("{v:02X}")).collect();
+                    let q: Vec<String> = n.queue.iter().map(|v| format!("{v:02X}")).collect();
+                    let i: Vec<String> = n.iram.iter().map(|v| format!("{v:02X}")).collect();
                     println!(
-                        "{name:6} A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles}",
+                        "{name:6} A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} A0={:02X} iram38={} ram60={}",
                         n.a,
                         n.psw,
                         r.join(" "),
                         b.join(" "),
-                        n.p2
+                        n.p2,
+                        n.control,
+                        i.join(" "),
+                        q.join(" ")
                     );
                 }
                 return ExitCode::SUCCESS;
@@ -741,12 +746,13 @@ fn main() -> ExitCode {
                     let q: Vec<String> = n.queue.iter().map(|v| format!("{v:02X}")).collect();
                     let i: Vec<String> = n.iram.iter().map(|v| format!("{v:02X}")).collect();
                     println!(
-                        "{value:02X}: A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} iram38={} ram60={}",
+                        "{value:02X}: A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} A0={:02X} iram38={} ram60={}",
                         n.a,
                         n.psw,
                         hex(&n.bank),
                         hex(&n.bank0),
                         n.p2,
+                        n.control,
                         i.join(" "),
                         q.join(" ")
                     );
@@ -756,8 +762,8 @@ fn main() -> ExitCode {
                     n.cycles.map_or("did not return".to_string(), |c| format!("{c} cycles"));
                 let [aa, a7, a8, a9] = n.registers;
                 println!(
-                    "{value:02X}: {:58} = {aa:02X} {a7:02X} {a8:02X} {a9:02X}  R3={:02X} R4={:02X} $3F={:02X} wrote {:5} {cycles}",
-                    n.sound, n.r3, n.r4, n.flags, n.wrote
+                    "{value:02X}: {:58} = {aa:02X} {a7:02X} {a8:02X} {a9:02X}  R3={:02X} R4={:02X} $3F={:02X} wrote {:5} {cycles} R2={:02X}",
+                    n.sound, n.r3, n.r4, n.flags, n.wrote, n.bank0[2]
                 );
             }
             Ok(())
