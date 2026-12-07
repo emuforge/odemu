@@ -655,8 +655,10 @@ digits: movd p5,a
         ret
         org $22E
         ret
+; ---- $23A: the clock's frame, in the second bank (bios_ext.s).
         org $23A
-        ret
+clock_frame:
+        movd p5,a
         org $261
         ret
         org $263
