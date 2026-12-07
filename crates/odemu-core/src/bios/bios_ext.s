@@ -302,3 +302,32 @@ char_up:
         movx @r0,a
         inc r0
         ret
+
+; The way to $0B0 in the first bank (common.s): call KEYS_FAR.
+        org KEYS_FAR
+        movd p4,a
+        org KEYS_FAR + 4
+        ret
+
+; ---- $13D (its entry in the first bank switches here): waits for a new key. Port 1 for the 8244,
+; then each frame (the status register's V-blank bit, read with bank 0's R0, and the collision
+; register read after it, as interrupts may be off) $0B0, until it gives a key that was not held
+; before (neither FF nor bits 7 and 6). A, bank 0's R1 and R7 are its code. (Seen with odemu-dev
+; notes --only 13D --returns --keys, and taps: Computer Programmer, with interrupts off.)
+        org $13E
+        jmp new_key
+        org $380
+new_key:
+        orl p1,#$10
+        anl p1,#$B7
+.frame: sel rb0
+        mov r0,#VDC_STATUS
+.wait:  movx a,@r0
+        jb3 .vblank
+        jmp .wait
+.vblank:
+        mov r0,#VDC_COLLIDE
+        movx a,@r0
+        call KEYS_FAR
+        jb7 .frame
+        jmp BACK

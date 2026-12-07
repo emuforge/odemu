@@ -640,8 +640,15 @@ select_go:
         ret
         org $106
         ret
+; ---- $13D: waits for a new key, in the second bank (bios_ext.s).
         org $13D
-        ret
+new_key:
+        movd p5,a
+
+; The way from the second bank to $0B0 (common.s).
+        org KEYS_FAR + 1
+        call keys
+        movd p5,a
         org $145
         ret
         org $15D

@@ -27,3 +27,7 @@ FLAGS           equ $3F     ; bit 6: a tune plays; bit 7: set by $134
 ; bank, one byte on, what comes next.
 BACK            equ $00F    ; then RET
 BACK_IRQ        equ $013    ; then the end of an interrupt ($014)
+
+; Calls from the second bank into the first: at each, the second bank has MOVD P4,A, the first
+; bank one byte on a CALL of the routine and then MOVD P5,A, and the second bank RET after it.
+KEYS_FAR        equ $15E    ; $0B0, the keyboard

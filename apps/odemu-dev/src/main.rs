@@ -45,7 +45,8 @@ usage: odemu-dev COMMAND GAME [options]
            instead of A, and --set R1=25 (again for more) sets a register, or 3F=01 the CPU's RAM, or ram:7F=02 the RAM, for every value.
            --keys 0,1,space,...,none holds each key through the call instead, and shows A, the PSW and
            bank 0's registers that it gives back; --regs shows those and the bank in use for each
-           value instead of the sound, with the CPU's RAM at $38 and the RAM at $60 to $7F
+           value instead of the sound, with the CPU's RAM at $38 and the RAM at $60 to $7F. --returns
+           waits for the call to come back (for a routine that waits for frames)
   regs     the 8244's registers after the frames, as hexadecimal
   charset  `odemu-dev charset FILE`: writes our character set as the 8244's 512 bytes, for a
            reference emulator that needs a file in the chip's place
@@ -81,6 +82,7 @@ struct Options {
     set_ram: Vec<(u8, u8)>,
     keys: Vec<String>,
     regs: bool,
+    returns: bool,
 }
 
 fn parse_holds(text: &str) -> Result<Vec<(usize, usize, Input)>, String> {
@@ -145,6 +147,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         set_ram: Vec::new(),
         keys: Vec::new(),
         regs: false,
+        returns: false,
     };
     let mut i = 0;
     while i < args.len() {
@@ -164,6 +167,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
                     .map(|v| u8::from_str_radix(v.trim_start_matches('$'), 16))
                     .collect::<Result<_, _>>()
                     .map_err(|_| "--values XX,YY (hexadecimal)")?
+            }
+            "--returns" => {
+                o.returns = true;
+                i -= 1;
             }
             "--regs" => {
                 o.regs = true;
@@ -703,7 +710,7 @@ fn main() -> ExitCode {
                             }
                         }
                     };
-                    let n = notes::note(&console, None, None, input);
+                    let n = notes::note(&console, None, None, input, options.returns);
                     let b: Vec<String> = n.bank0.iter().map(|v| format!("{v:02X}")).collect();
                     let cycles =
                         n.cycles.map_or("did not return".to_string(), |c| format!("{c} cycles"));
@@ -724,7 +731,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             for &value in &options.values {
-                let n = notes::note(&console, Some(value), options.vary, None);
+                let n = notes::note(&console, Some(value), options.vary, None, options.returns);
                 if options.regs {
                     let hex = |r: &[u8; 8]| {
                         r.iter().map(|v| format!("{v:02X}")).collect::<Vec<_>>().join(" ")

@@ -117,6 +117,7 @@ pub fn note(
     value: Option<u8>,
     register: Option<u8>,
     input: Option<odemu_core::Input>,
+    returns: bool,
 ) -> Note {
     let mut console = start.clone();
     if let Some(input) = input {
@@ -148,10 +149,19 @@ pub fn note(
     let from = console.cpu.cycles();
     let mut cycles = None;
     let in_interrupt = console.cpu.in_interrupt;
-    while console.cpu.cycles() - from < 50_000 {
+    let depth = console.cpu.sp();
+    let limit = if returns { 2_000_000 } else { 50_000 };
+    while console.cpu.cycles() - from < limit {
         console.step();
-        // Back in the cartridge, or out of the interrupt that it was called in (RETR).
-        if console.cpu.pc >= 0x400 || (in_interrupt && !console.cpu.in_interrupt) {
+        // Back in the cartridge, or out of the interrupt that it was called in (RETR); with
+        // `returns`, only once the stack is below where the call left it (a routine that waits
+        // for frames sees interrupts that go to the cartridge meanwhile).
+        let back = if returns {
+            console.cpu.pc >= 0x400 && console.cpu.sp() < depth
+        } else {
+            console.cpu.pc >= 0x400 || (in_interrupt && !console.cpu.in_interrupt)
+        };
+        if back {
             cycles = Some(console.cpu.cycles() - from);
             break;
         }
