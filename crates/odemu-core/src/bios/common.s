@@ -31,3 +31,4 @@ BACK_IRQ        equ $013    ; then the end of an interrupt ($014)
 ; Calls from the second bank into the first: at each, the second bank has MOVD P4,A, the first
 ; bank one byte on a CALL of the routine and then MOVD P5,A, and the second bank RET after it.
 KEYS_FAR        equ $15E    ; $0B0, the keyboard
+CHARPTR_FAR     equ $1B0    ; $14B, a character's pointer

@@ -650,6 +650,25 @@ select_go:
 new_key:
         movd p5,a
 
+; ---- $197: a character into a queue, $22E: two bytes into one, $261: a character's pointer
+; with $14B and then as $263: its pointer and colour into the 8244 (in the second bank).
+        org $197
+queue_char:
+        movd p5,a
+        org $22E
+push_two:
+        movd p5,a
+        org $261
+put_char_pointer:
+        call char_pointer
+put_pointer:
+        movd p5,a
+
+; The way from the second bank to $14B (common.s).
+        org CHARPTR_FAR + 1
+        call char_pointer
+        movd p5,a
+
 ; The way from the second bank to $0B0 (common.s).
         org KEYS_FAR + 1
         call keys
@@ -661,20 +680,12 @@ new_key:
 ; ---- $17C: in the second bank (bios_ext.s).
         org $17C
 digits: movd p5,a
-        org $197
-        ret
         org $1FC
-        ret
-        org $22E
         ret
 ; ---- $23A: the clock's frame, in the second bank (bios_ext.s).
         org $23A
 clock_frame:
         movd p5,a
-        org $261
-        ret
-        org $263
-        ret
         org $2C8
         ret
         org $37F

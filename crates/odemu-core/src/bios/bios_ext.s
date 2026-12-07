@@ -146,7 +146,7 @@ pointer:
 ; the Ball.)
         org $1B1
         jmp clock
-        org $240
+        org $266
 clock:  orl p1,#$18
         mov r0,#FRAMES
         mov a,@r0
@@ -370,4 +370,82 @@ show:   orl p1,#$58
         movx a,@r1
         orl a,#$28
         movx @r1,a
+        jmp BACK
+
+; The way to $14B in the first bank (common.s): call CHARPTR_FAR.
+        org CHARPTR_FAR
+        movd p4,a
+        org CHARPTR_FAR + 4
+        ret
+
+; ---- $197 (its entry in the first bank switches here): a character into a queue, down from R0:
+; Y (R4), X (R3), its pointer (R5's character) and colour (R6); X + 8, and A the colour. (Seen
+; with odemu-dev taps and notes --vary R3/R4 --regs: Chat et Souris.)
+; ---- $22E: A and R6 down from R0; A ends as R6. (Clay Pigeon.)
+; ---- $263: R5 and R6 up from R0, into what port 1 chooses; A ends as R6. $261 is $14B first.
+; (Clay Pigeon.)
+        org $198
+        jmp queue_char
+        org $22F
+        jmp push_two
+        org $264
+        jmp put_pointer
+        org $0A0
+queue_char:
+        mov a,r4
+        movx @r0,a
+        dec r0
+        mov a,r3
+        movx @r0,a
+        dec r0
+        add a,#8
+        mov r3,a
+        ; The pointer: the character shifted left 3 times through the carry (its bit 5 the
+        ; ninth, into the colour's bit 0; a character from $40 on leaves its bits 7 and 6 in the
+        ; pointer's bits 1 and 0, as the original's do), less Y / 2 by adding its complement, the carry left as that gives it (seen: the
+        ; flags follow Y, and Y / 2 of 0 leaves no carry and turns the ninth bit over).
+        mov a,r5
+        clr c
+        rlc a
+        rlc a
+        rlc a
+        mov r5,a
+        clr a
+        rlc a
+        xch a,r6
+        anl a,#$FE
+        orl a,r6
+        mov r6,a
+        mov a,r4
+        clr c
+        rrc a
+        cpl a
+        inc a
+        add a,r5
+        mov r5,a
+        movx @r0,a
+        dec r0
+        jc .no_borrow
+        mov a,r6
+        xrl a,#1
+        mov r6,a
+.no_borrow:
+        mov a,r6
+        movx @r0,a
+        dec r0
+        jmp BACK
+push_two:
+        movx @r0,a
+        dec r0
+        mov a,r6
+        movx @r0,a
+        dec r0
+        jmp BACK
+put_pointer:
+        mov a,r5
+        movx @r0,a
+        inc r0
+        mov a,r6
+        movx @r0,a
+        inc r0
         jmp BACK
