@@ -58,6 +58,20 @@ The places that games name overlap: a game may take a sound from the middle of a
 where the original keeps code. Every byte had to agree with every place it is heard in, and they all
 did. Where our own code has to be (the doors that games jump to), the places around it sound different.
 
+### What it shows
+
+The same goes for what the BIOS draws. Game select's prompt, SELECT GAME in a colour for each
+letter, was read off the screen, from what the original writes to the 8244 when it shows it, and is
+drawn by our own code with our own character set.
+
+### Its time
+
+Games read the 8244's beam position and set the CPU's timer, so a routine that gives the right
+values at the wrong time can still change a game. `odemu-dev taps` gives the time of every write and
+port access on both sides, and each routine was brought to the original's time where games show it,
+by its structure (a timed copy of the character pointer for the digits, the order of the interrupt's
+work) or by waiting the difference.
+
 ## What it can show, and what it cannot
 
 - **What a game does not show is not there.** A routine that no game calls, or whose result no game

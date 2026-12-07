@@ -7,12 +7,14 @@ What works today, and what does not. `ROADMAP.md` says what comes next.
   banks (2, 4 and 8 KB), the RAM and copy mode, the keyboard and the joysticks. Measured against
   MAME as a closed box with test programs of our own (`docs/hw/vdc.md`); with the developer's own
   BIOS, games' pictures are the same as MAME's.
-- **Our BIOS** (`docs/hw/bios.md`) has the interrupt's work, the update queue, game select with
-  our own prompt, the joystick, characters and a dozen small routines. Of the 131 files, 14 give
-  the same pictures as the original BIOS at frames 300 and 900 of a scripted run, and 43 are close.
-  Its tunes and sounds are the original's, as heard (`docs/how-it-was-made.md`). Missing: printing ($1B0), moving objects ($17C, $16B to $171),
-  $0B0, $3B1, $37F, $089/$08B, $23A and the rest of the list in `docs/hw/bios.md`; and each
-  routine's time is not the original's yet, which games that read the timer see.
+- **Our BIOS** (`docs/hw/bios.md`) has the interrupt's work, the update queue, game select, the
+  keyboard and joystick, the clock, characters, the clears and the cartridge's banks, each checked
+  against the original at the boundary, most of them in the original's time. Of the 131 files, 73
+  give the same pictures as the original BIOS at frames 300 and 900 of a scripted run, 28 are
+  close, 16 differ, and 14 show nothing at those frames with either. Its tunes and sounds are the
+  original's, as heard, and game select's prompt is what the original shows
+  (`docs/how-it-was-made.md`). Left: the joystick's time ($38F), $3B1's time, and the rest of the
+  list in `docs/hw/bios.md`.
 - **The app** runs on forge-app: the joystick on a gamepad or the arrows, the keyboard on the
   keyboard. One player's controller drives both sticks while player 2 holds nothing, as games
   read one or the other.
