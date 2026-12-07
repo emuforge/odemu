@@ -59,15 +59,14 @@ irq_end:
         mov a,r5
         retr
 
-; ---- $01A: the V-blank work: counts the frame, and plays the tune.
+; ---- $01A: the V-blank work: counts the frame (0 to 59), and plays the tune.
         org $01A
 vblank: mov r0,#FRAMES
 ; ---- $01C: the same, with R0 already at the frame counter.
         org $01C
 vblank_count:
         inc @r0
-        inc r0
-        jmp vblank_2
+        jmp vblank_wrap
 
 ; ---- $032: the tune's frames, for a game that runs its own interrupt: while a tune plays (bit 6
 ; of the flags), R3 (bank 0) counts down, and at 0 the cartridge's $40A gets the flags,
@@ -95,7 +94,7 @@ play:   jmp play_2
 
 ; ---- $0B0: reads the keyboard. Rows 0 to 5 through port 2 (F0 + the row), with the keyboard on
 ; and the RAM off; port 2's bit 4 is low when a key of the row is held, and bits 5 to 7 are its
-; column. With a key, port 2 is read 48 times more, and bank 0's R1 is its code (row * 8 + 7 -
+; column. With a key, port 2 is read again for as long as the original takes, and bank 0's R1 is its code (row * 8 + 7 -
 ; column), R0 its column's bits and its row, and A and R7 the code, with bits 7 and 6 set when R7
 ; already had the same code (still held). With none, A and R7 are FF and R0 is F6. R2 is 0, R6
 ; port 1 as it was, which it gets back; port 2 stays at the last row read. Bank 1 at the end.
@@ -329,6 +328,18 @@ sound_2:
         mov r2,a
         jmp irq_end
 
+        org $03B
+; The frame counter goes from 0 to 59 and round again (seen in the original's V-blank work:
+; Armored Encounter, $3E from $3B to 0).
+vblank_wrap:
+        mov a,@r0
+        xrl a,#60
+        jnz .counted
+        mov @r0,a
+.counted:
+        inc r0
+        jmp vblank_2
+
         org $020
 tick_2: mov r1,#FLAGS
         mov a,@r1
@@ -356,8 +367,10 @@ keys_scan:
 
         org $14D
 keys_found:
-        mov r2,#48
+        ; As long as the original's reads (385 cycles for a key, from odemu-dev notes --keys).
+        mov r2,#55
 .again: in a,p2
+        in a,p2
         djnz r2,.again
         anl a,#$E7
         mov r0,a
@@ -394,12 +407,9 @@ keys_end:
         ret
 
         org $107
-; Game select's end: the key in bank 0's R7 too, and its beep, the tune at $56 (seen: the
-; cartridge starts with bank 0's R3 = 1, R4 = $56, R7 the key, and the flags $40). Then as $1A2.
-key_beep:
-        sel rb0
-        mov r7,a
-        mov r0,#FLAGS
+; Game select's beep, the tune at $56 (seen: the cartridge starts with bank 0's R3 = 1, R4 = $56
+; and the flags $40). Then as $1A2.
+beep:   mov r0,#FLAGS
         mov @r0,#0
         mov a,#$56
 tune_2: sel rb0
@@ -578,48 +588,41 @@ select_text:
 prompt: db 15, 22, 35, 31, 12, 32, 12, 28, 32, 38, 18
 
         org $0BB
+; Waits for a key once a frame with $0B0, as the original is seen to: its code (without the bits
+; of a key still held) in bank 1's R1. $0B0 leaves it in bank 0's R7 too.
 select_keys:
         call display_on
         mov a,#$4A
         call tune
-        ; Wait for a key: rows 0 to 5 of port 2, with the keyboard on.
-.scan:  anl p1,#$FB
-        mov r2,#0
-.row:   in a,p2
-        anl a,#$F8
-        orl a,r2
-        outl p2,a
-        in a,p2
-        jb4 .next_row
-        ; A key: row * 8 + 7 - column (column in bits 5 to 7).
-        swap a
-        rr a
-        anl a,#7
-        cpl a
-        anl a,#7
+.scan:  call wait_frame
+        call keys
+        inc a
+        jz .scan
+        dec a
+        anl a,#$3F
         mov r1,a
-        mov a,r2
-        rl a
-        rl a
-        rl a
-        orl a,r1
-        mov r1,a
+        ; Bank 1's R3 to R6 as the original leaves them (seen at the cartridge's $408; games use
+        ; them: Out of This World takes R5).
+        mov r3,#$80
+        mov r4,#$70
+        mov r5,#$58
+        mov r6,#$1A
         jmp select_go
-.next_row:
-        inc r2
-        mov a,r2
-        xrl a,#6
-        jnz .row
-        jmp .scan
 
         org $1E7
+; The end of game select, as the original's is seen: display off, the characters ($10-$3F) cleared
+; to $F8, display on, the key's beep (the tune at $56), and the cartridge's $408 with the key in A
+; and bank 1's R1 (R0 = $40, R2 = 0).
 select_go:
-        orl p1,#$04
         call display_off
-        call clear_objects
+        mov r0,#$10
+        mov a,#$F8
+        mov r2,#48
+.clear: movx @r0,a
+        inc r0
+        djnz r2,.clear
         call display_on
-        mov a,r1
-        call key_beep
+        call beep
         mov r0,#$40
         mov a,r1
         jmp CART_START
