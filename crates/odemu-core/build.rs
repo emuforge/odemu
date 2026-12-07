@@ -6,7 +6,7 @@ const COMMON: &str = "src/bios/common.s";
 
 /// One bank: `common.s` and the file, assembled, with what no line writes as RET (a routine
 /// that is not written yet returns at once). Errors name the file and its own line.
-fn bank(path: &str, common: &str) -> (Vec<u8>, String) {
+fn bank(path: &str, common: &str) -> (Vec<u8>, String, String) {
     println!("cargo::rerun-if-changed={path}");
     let source = std::fs::read_to_string(path).expect(path);
     let common_lines = common.lines().count();
@@ -37,17 +37,35 @@ fn bank(path: &str, common: &str) -> (Vec<u8>, String) {
         .filter(|(n, _)| !n.contains('.'))
         .map(|(n, v)| format!("{n} {v:03X}\n"))
         .collect();
-    (rom, labels)
+    // Where nothing is written, for whoever places a routine: runs of 3 bytes or more.
+    let mut free = String::new();
+    let mut a = 0;
+    while a < 0x400 {
+        if image.written.get(a) == Some(&true) {
+            a += 1;
+            continue;
+        }
+        let start = a;
+        while a < 0x400 && image.written.get(a) != Some(&true) {
+            a += 1;
+        }
+        if a - start >= 3 {
+            free.push_str(&format!("{start:03X} {}\n", a - start));
+        }
+    }
+    (rom, labels, free)
 }
 
 fn main() {
     println!("cargo::rerun-if-changed={COMMON}");
     let common = std::fs::read_to_string(COMMON).expect(COMMON);
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
-    let (rom, labels) = bank("src/bios/bios.s", &common);
+    let (rom, labels, free) = bank("src/bios/bios.s", &common);
     std::fs::write(out.join("bios.bin"), &rom).expect("bios.bin");
     std::fs::write(out.join("bios.labels"), labels).expect("bios.labels");
-    let (rom, labels) = bank("src/bios/bios_ext.s", &common);
+    std::fs::write(out.join("bios.free"), free).expect("bios.free");
+    let (rom, labels, free) = bank("src/bios/bios_ext.s", &common);
     std::fs::write(out.join("bios_ext.bin"), &rom).expect("bios_ext.bin");
     std::fs::write(out.join("bios_ext.labels"), labels).expect("bios_ext.labels");
+    std::fs::write(out.join("bios_ext.free"), free).expect("bios_ext.free");
 }

@@ -156,9 +156,13 @@ flag7:  call vdc_on
         mov @r0,a
         ret
 
-; ---- $14B: a character's pointer for the 8244: R5 (its number) times 8, less R4 (its Y) / 2,
-; in 9 bits: the low 8 in R5, the ninth in bit 0 of R6 (its colour). A is R6; carry and auxiliary
-; carry are clear.
+; ---- $14B: a character's pointer for the 8244: R5 (its number) shifted left 3 times through the
+; carry (so a number from $40 on leaves its bits 7 and 6 in bits 1 and 0), less R4 (its Y) / 2 by
+; adding its complement: the low 8 bits in R5, the ninth (the number's bit 5, turned over when
+; something is borrowed, and when Y / 2 is 0, as the add then gives no carry) in bit 0 of R6 (its
+; colour). The flags are the add's; A is R5 when nothing was borrowed, else R6. 24 cycles from
+; the call, or 33 when something is borrowed, as the original's. (Seen with odemu-dev notes --only 14B --vary R5 --set R4=..
+; --regs: Billiard Americain.)
         org $14B
 char_pointer:
         jmp char_pointer_2
@@ -457,38 +461,37 @@ clear_objects:
 .done:  ret
 
 char_pointer_2:
+        mov a,r5
+        clr c
+        rlc a
+        rlc a
+        rlc a
+        mov r5,a
+        ; The carry (the ninth bit) into R6's bit 0: its bit 0 round to bit 7, then back through
+        ; the carry.
         mov a,r6
-        anl a,#$FE
+        rr a
+        rlc a
         mov r6,a
-        mov a,r5
-        rl a
-        rl a
-        rl a
-        mov r5,a
-        anl a,#1
-        orl a,r6
-        mov r6,a
-        mov a,r5
-        anl a,#$F8
-        mov r5,a
         mov a,r4
         clr c
         rrc a
         cpl a
-        clr c
-        cpl c
-        addc a,r5
+        inc a
+        add a,r5
         mov r5,a
-        jc .no_borrow
+        nop
+        jc .done
         mov a,r6
         xrl a,#1
         mov r6,a
-.no_borrow:
-        mov a,psw
-        anl a,#$3F
-        mov psw,a
-        mov a,r6
-        ret
+        ; As long as the original's when something is borrowed (33 cycles; 24 when not).
+        nop
+        nop
+        nop
+        nop
+        nop
+.done:  ret
 
         org $200
 put_char_2:
