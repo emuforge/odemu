@@ -91,6 +91,7 @@ impl Console {
         self.cpu.reset();
         self.bus.p1 = 0xFF;
         self.bus.p2 = 0xFF;
+        self.bus.vdc.set_luminance(false);
     }
 
     /// Runs until the next picture is finished, at the start of V-blank, with what the player
@@ -229,15 +230,15 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_is_5964_cpu_cycles() {
+    fn a_frame_is_263_lines() {
         let rom = [0x04, 0x00].repeat(1024);
         let mut console = Console::load(&rom, &Settings::default()).unwrap();
         console.run_frame(Input::default());
         let first = console.cpu.cycles();
         console.run_frame(Input::default());
         let frame = console.cpu.cycles() - first;
-        // 5964 CPU machine cycles per NTSC frame (measured in O2EM).
-        assert!((5962..=5966).contains(&frame), "{frame}");
-        assert!((console.sound().len() as i64 - 262).abs() <= 1);
+        // 263 lines × 455 ticks / 20 ticks per CPU cycle = 5983.25 cycles.
+        assert!((5982..=5985).contains(&frame), "{frame}");
+        assert!((console.sound().len() as i64 - 263).abs() <= 1);
     }
 }

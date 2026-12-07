@@ -10,7 +10,7 @@
 //! | 3 | `MOVX` reaches the 8244 | |
 //! | 4 | `MOVX` reaches the RAM | |
 //! | 6 | | copy mode: with 3 and 4 low, reads come from the RAM and writes go to the 8244 |
-//! | 7 | | the 8244's brighter colours reach the picture (guess: not used here) |
+//! | 7 | the 8244's brighter colours reach the picture (active low; measured in MAME) | |
 
 use forge_state::{StateIo, Stateful};
 
@@ -199,7 +199,7 @@ impl Bus {
             return self.vdc.read(address);
         }
         if ram {
-            return if address < 0x80 { self.ram[usize::from(address)] } else { 0 };
+            return if address < 0x80 { self.ram[usize::from(address)] } else { 0xFF };
         }
         if self.cartridge.is_xrom() && self.p1 & 1 == 0 {
             return self.cartridge.read_xrom(address, self.p2);
@@ -288,6 +288,7 @@ impl forge_mcs48::Bus for Bus {
         self.catch_up(at);
         if port == 1 {
             self.p1 = value;
+            self.vdc.set_luminance(value & 0x80 == 0);
         } else {
             self.p2 = value;
         }
@@ -339,7 +340,7 @@ impl forge_mcs48::Bus for Bus {
 
     fn int(&mut self, at: u64) -> bool {
         self.catch_up(at);
-        self.vdc.take_int()
+        self.vdc.int()
     }
 }
 
@@ -386,12 +387,12 @@ mod tests {
     }
 
     #[test]
-    fn external_ram_reads_above_7f_return_zero() {
+    fn external_ram_reads_above_7f_return_ff() {
         let mut bus = make_bus(&[0; 2048]);
         bus.output(1, 0xAF, 0); // RAM on, VDC off
         bus.write_external(0x05, 0x42, 0);
         assert_eq!(bus.read_external(0x05, 0), 0x42);
-        assert_eq!(bus.read_external(0x85, 0), 0x00);
+        assert_eq!(bus.read_external(0x85, 0), 0xFF);
     }
 
     #[test]

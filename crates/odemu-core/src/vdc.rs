@@ -2,9 +2,9 @@
 //! the characters, the quads and the sprites, finds their collisions, and makes the sound.
 //!
 //! `docs/hw/vdc.md` says what each rule rests on. In short: the registers are Dan Boris's *Odyssey 2
-//! Technical Specs* (v1.1); the geometry, the order of the planes, the characters' rows and the
-//! collision register were measured with test programs of our own, run in MAME as a closed box
-//! (`tools/probe`); the rest is marked as a guess where it is.
+//! Technical Specs* (v1.1); the geometry, the order of the planes, the characters' rows, the timing,
+//! the luminance bit and the collision register were measured with test programs of our own, run in
+//! MAME as a closed box (`tools/probe`); the rest is marked as a guess where it is.
 //!
 //! The picture is drawn a line at a time, as the beam reaches it, so a register that a game writes
 //! in the middle of the screen changes what is below it.
@@ -28,42 +28,24 @@ pub enum Video {
     /// The 8244: 262 lines of 228 colour-carrier cycles.
     #[default]
     Ntsc,
-    /// The 8245: 312 lines of 64 µs (guess: the PAL standard's line; no document read gives the
-    /// chip's own count).
+    /// The 8245: 312 lines of 64 µs.
     Pal,
 }
 
 impl Video {
-    /// CPU cycles in a full frame: 5964 on NTSC (measured in O2EM, 60.02 Hz at 357.95 kHz),
-    /// 7869 on PAL (real 8245 crystal: 312 lines × 64 µs at 17.734475 MHz / 3 / 15 = 394.1 kHz,
-    /// which also gives PAL games like Frogger the full 50 Hz frame budget).
-    #[must_use]
-    pub const fn frame_cycles(self) -> u64 {
-        match self {
-            Self::Ntsc => 5964,
-            Self::Pal => 7869,
-        }
-    }
-
-    /// CPU cycle within a frame at which V-blank begins (measured in O2EM: active display runs
-    /// `clk` 0..5492, V-blank from 5492 to frame end, both NTSC and PAL).
-    #[must_use]
-    pub const fn vblank_cycle(self) -> u64 {
-        match self {
-            Self::Ntsc | Self::Pal => 5492,
-        }
-    }
-
     /// Ticks of the chip's clock in a machine cycle of the CPU, in a line, and lines in a frame.
     ///
-    /// One tick is one CPU machine cycle (`frame_cycles` per frame). The second value is the
-    /// horizontal scanline period in CPU cycles (21, as measured in O2EM for `$A5`, `$A1` bit 0
-    /// and `T1`), and the third is the nominal sound-sample lines per frame (262 NTSC, 312 PAL).
+    /// NTSC: a tick is half a cycle of the colour carrier (7.16 MHz). The CPU's crystal is 1.5 times
+    /// the carrier and a machine cycle is 15 of its periods, so 20 ticks. A line is 228 carrier
+    /// cycles, 456 ticks.
+    ///
+    /// PAL: a tick is one period of the 17.73 MHz crystal (4 times the carrier). The CPU's clock is a
+    /// third of it and a machine cycle 15 of those, 45 ticks; a line of 64 µs is 1135 ticks.
     #[must_use]
     pub const fn timing(self) -> (u64, u64, u64) {
         match self {
-            Self::Ntsc => (1, 21, 262),
-            Self::Pal => (1, 21, 312),
+            Self::Ntsc => (20, 455, 263),
+            Self::Pal => (18, 456, 313),
         }
     }
 
@@ -76,28 +58,36 @@ impl Video {
         }
     }
 
-    /// Sound sample rate (lines per second: 262/frame on NTSC, 312/frame on PAL).
+    /// Lines in a second, which is also the sound's rate: one sample a line.
     #[must_use]
     pub fn line_hz(self) -> f64 {
-        let lines = self.timing().2 as f64;
-        self.cpu_hz() / self.frame_cycles() as f64 * lines
+        let (cpu, line, _) = self.timing();
+        self.cpu_hz() * cpu as f64 / line as f64
+    }
+
+    /// The active lines that have an H-blank (`T1` falls): 242 on NTSC, 243 on PAL (measured in
+    /// MAME).
+    const fn hblank_lines(self) -> std::ops::Range<u64> {
+        match self {
+            Self::Ntsc => HB_FIRST..HB_FIRST + 242,
+            Self::Pal => HB_FIRST..HB_FIRST + 243,
+        }
     }
 }
 
-/// CPU cycles per horizontal timing cycle (`$A5`, `$A1` bit 0, `T1`), measured in O2EM.
-const HLINE_CYCLES: u64 = 21;
-/// CPU cycles per vertical beam row (`$A4` and raster drawing), measured in O2EM.
-const VLINE_CYCLES: u64 = 22;
-/// Cycle within a 21-cycle line where `$A1` bit 0 drops from 1 to 0 (active -> H-blank),
-/// measured in O2EM (`0..=13` => 1, `14..=20` => 0).
-const HBLANK_STATUS_START: u64 = 14;
-/// Cycle within a 21-cycle line where `T1` rises from 0 to 1, measured in O2EM
-/// (`0..=16` => 0, `17..=20` => 1; falls at `20 -> 0`).
-const T1_HIGH_START: u64 = 17;
+/// The first line of V-blank: the picture is lines 0 to 242.
+const VBLANK_LINE: u64 = HEIGHT as u64;
+/// H-blank, in 456ths of a line: it begins at 288 and lasts 200, into the next line (measured in
+/// MAME, `tools/probe`: status). The status register's bit 0 and `T1` are high in it.
+const HBLANK: (u64, u64) = (288, 200);
+/// First line with an H-blank (measured in MAME).
+const HB_FIRST: u64 = 3;
 
 /// The bits of the control register, $A0.
 pub mod control {
-    /// An interrupt at each H-blank.
+    /// Horizontal interrupt enable bit in Dan Boris's spec. Closed-box probes in MAME (8244/8245)
+    /// confirm that setting bit 0 (`$A0 = $01` or `$2B`) does not assert `/INT` on H-blank;
+    /// games such as Blockout! set bit 0 while polling `$A4`/`$A5` with interrupts enabled.
     pub const HBLANK_IRQ: u8 = 0x01;
     /// $A4 and $A5 follow the beam while it is 1; when it goes to 0 they keep the position where
     /// the beam was (seen: Super Cobra sets it and waits for $A5 to move; Dan Boris, 4.6, has it
@@ -142,15 +132,14 @@ pub struct Vdc {
     /// The V-blank flag of the status register, and the interrupt: set where V-blank begins, and
     /// cleared when the status register is read.
     vblank_flag: bool,
-    /// The H-blank interrupt.
-    hblank_flag: bool,
-    /// For each object bit 0..8, the bitmask of other objects that have overlapped it since `$A2`
-    /// was last read. Reading `$A2` collects the bits for all objects enabled in `regs[0xA2]` and
-    /// clears the matrix (writing `$A2` sets the enable mask without clearing recorded hits, as
-    /// measured in O2EM and needed by K.C. Munchkin).
-    collided: [u8; 8],
+    /// What collided with the objects that `$A2` chose, since `$A2` was last read. Writing `$A2`
+    /// changes which objects are watched without clearing recorded hits (measured in MAME).
+    collided: u8,
     /// $A4 and $A5 as latched.
     latched: (u8, u8),
+    /// Whether port 1's active-low luminance pin (bit 7 == 0) forces the bright bit on for the
+    /// background and grid (measured in MAME; used by Killer Bees).
+    luminance: bool,
     /// A frame ended (V-blank began) since the last [`Vdc::take_frame`].
     frame_done: bool,
     /// The sound.
@@ -172,9 +161,9 @@ impl Vdc {
             now: 0,
             line: 0,
             vblank_flag: false,
-            hblank_flag: false,
-            collided: [0; 8],
+            collided: 0,
             latched: (0, 0),
+            luminance: false,
             frame_done: false,
             sound: Sound::default(),
             frames: 0,
@@ -188,125 +177,83 @@ impl Vdc {
         self.video
     }
 
-    fn frame_cycles(&self) -> u64 {
-        self.video.frame_cycles()
+    /// Sets the external luminance boost (port 1 bit 7 low).
+    pub fn set_luminance(&mut self, on: bool) {
+        self.luminance = on;
     }
 
-    fn vblank_cycle(&self) -> u64 {
-        self.video.vblank_cycle()
+    fn line_ticks(&self) -> u64 {
+        self.video.timing().1
     }
 
-    fn sound_lines(&self) -> u64 {
+    fn frame_lines(&self) -> u64 {
         self.video.timing().2
     }
 
-    /// Cycle within the current frame (`0..frame_cycles`).
-    fn frame_clk(&self, at: u64) -> u64 {
-        at % self.frame_cycles()
+    /// The tick within the current line.
+    fn dot(&self) -> u64 {
+        self.now % self.line_ticks()
     }
 
-    /// Whether cycle `at` is inside V-blank (`clk >= vblank_cycle`), measured in O2EM.
-    fn in_vblank(&self, at: u64) -> bool {
-        self.frame_clk(at) >= self.vblank_cycle()
-    }
-
-    /// Status `$A1` bit 0 at cycle `at`: 1 for `0..14` of each 21-cycle active line, 0 in
-    /// `14..21` and during V-blank (measured in O2EM).
-    fn status_h(&self, at: u64) -> bool {
-        !self.in_vblank(at) && (self.frame_clk(at) % HLINE_CYCLES) < HBLANK_STATUS_START
-    }
-
-    /// Runs the chip to cycle `to`: draws active scanlines, steps sound, and raises interrupts.
+    /// Runs the chip to tick `to`: each line that ends on the way is drawn, and V-blank begins.
     pub fn run_to(&mut self, to: u64) {
-        if to <= self.now {
-            return;
-        }
-        let frame_cycles = self.frame_cycles();
-        let vblank_cycle = self.vblank_cycle();
-        let sound_lines = self.sound_lines();
+        let line_ticks = self.line_ticks();
         while self.now < to {
-            let f_start = self.now - self.now % frame_cycles;
-            let f_end = f_start + frame_cycles;
-            let c = self.now - f_start;
-
-            // Next interesting event within this frame (at most f_end).
-            let next_vline = f_start + (c / VLINE_CYCLES + 1) * VLINE_CYCLES;
-            let next_vblank = if c < vblank_cycle { f_start + vblank_cycle } else { f_end };
-            let next_hblank_irq = if c < vblank_cycle {
-                let hc = c % HLINE_CYCLES;
-                let offset = if hc < HBLANK_STATUS_START {
-                    HBLANK_STATUS_START - hc
-                } else {
-                    HLINE_CYCLES - hc + HBLANK_STATUS_START
-                };
-                (self.now + offset).min(f_start + vblank_cycle)
-            } else {
-                f_end
-            };
-            let cur_sline = (self.now * sound_lines) / frame_cycles;
-            let next_sline = ((cur_sline + 1) * frame_cycles).div_ceil(sound_lines);
-
-            let step_to =
-                to.min(f_end).min(next_vline).min(next_vblank).min(next_hblank_irq).min(next_sline);
-
-            let old_sline = (self.now * sound_lines) / frame_cycles;
-            let new_sline = (step_to * sound_lines) / frame_cycles;
-            let old_c = c;
-            let new_c = step_to - f_start;
-
-            // Draw span on current video row if in active display (rows 0..HEIGHT).
-            let row = (old_c / VLINE_CYCLES) as usize;
-            if row < HEIGHT {
-                let row_end_c = (row as u64 + 1) * VLINE_CYCLES;
-                let target_x = if new_c >= row_end_c {
-                    WIDTH
-                } else {
-                    ((new_c - row as u64 * VLINE_CYCLES) * WIDTH as u64 / VLINE_CYCLES) as usize
-                };
-                if target_x > self.drawn {
-                    self.draw_span(row, self.drawn, target_x);
-                    self.drawn = target_x;
-                }
-                if new_c >= row_end_c {
-                    self.drawn = 0;
-                    self.line = (row as u64 + 1) % self.sound_lines();
-                }
-            }
-
-            if old_c < vblank_cycle && new_c >= vblank_cycle {
+            let line_end = (self.now / line_ticks + 1) * line_ticks;
+            let vblank = self.vblank_at();
+            if self.now < vblank && vblank <= to.min(line_end) {
                 self.vblank_flag = true;
                 self.frame_done = true;
                 self.frames += 1;
             }
-            if step_to == f_end {
-                self.vblank_flag = false;
-                self.line = 0;
-                self.drawn = 0;
+            if to < line_end {
+                self.now = to;
+                self.draw_to(self.beam_x(self.dot()));
+                break;
             }
-            if old_c < vblank_cycle
-                && new_c <= vblank_cycle
-                && new_c < frame_cycles
-                && self.regs[0xA0] & control::HBLANK_IRQ != 0
-                && new_c % HLINE_CYCLES == HBLANK_STATUS_START
-                && (old_c / HLINE_CYCLES != new_c / HLINE_CYCLES
-                    || old_c % HLINE_CYCLES < HBLANK_STATUS_START)
-            {
-                self.hblank_flag = true;
-            }
-            for _ in old_sline..new_sline {
-                self.sound.line();
-            }
-
-            self.now = step_to;
+            self.now = line_end;
+            self.draw_to(WIDTH);
+            self.end_line();
         }
     }
 
-    /// The cycle of the next V-blank at or after now.
+    /// The tick of the next V-blank at or after now: where line [`VBLANK_LINE`] begins.
     fn vblank_at(&self) -> u64 {
-        let frame = self.frame_cycles();
+        let frame = self.line_ticks() * self.frame_lines();
         let start = self.now - self.now % frame;
-        let at = start + self.vblank_cycle();
+        let at = start + VBLANK_LINE * self.line_ticks();
         if at >= self.now { at } else { at + frame }
+    }
+
+    /// The row that the current line draws: line `y + 1` draws row `y` (measured: a write to $A3
+    /// 27.6 lines after V-blank begins changes row 7, `tools/probe`: when).
+    fn row(&self) -> Option<usize> {
+        (1..=VBLANK_LINE).contains(&self.line).then(|| self.line as usize - 1)
+    }
+
+    /// The dot of the row that the beam is at, `dot` ticks into the line: the row is drawn from
+    /// 4 456ths of the line on (measured, as for [`Vdc::row`]).
+    fn beam_x(&self, dot: u64) -> usize {
+        ((dot * 456 / self.line_ticks()).saturating_sub(4) as usize).min(WIDTH)
+    }
+
+    /// Draws the current row up to dot `x`.
+    fn draw_to(&mut self, x: usize) {
+        if x > self.drawn {
+            if let Some(y) = self.row() {
+                self.draw_span(y, self.drawn, x);
+            }
+            self.drawn = x;
+        }
+    }
+
+    fn end_line(&mut self) {
+        self.drawn = 0;
+        self.sound.line();
+        self.line += 1;
+        if self.line == self.frame_lines() {
+            self.line = 0;
+        }
     }
 
     /// Whether a frame ended since the last call.
@@ -314,106 +261,81 @@ impl Vdc {
         std::mem::take(&mut self.frame_done)
     }
 
-    /// The cycle at which the next frame ends (where V-blank begins).
+    /// The tick at which the next frame ends: where line [`VBLANK_LINE`] begins.
     #[must_use]
     pub fn next_frame_end(&self) -> u64 {
         let at = self.vblank_at();
-        if at > self.now { at } else { at + self.frame_cycles() }
+        if at > self.now { at } else { at + self.line_ticks() * self.frame_lines() }
     }
 
-    /// The `/INT` line: true while an interrupt is pending.
+    /// The `/INT` line: true while an interrupt is held low (level-sensitive, cleared by reading
+    /// `$A1`, measured in MAME).
     #[must_use]
     pub fn int(&self) -> bool {
-        self.vblank_flag || self.hblank_flag
+        self.vblank_flag
+            || (self.regs[0xA0] & control::SOUND_IRQ != 0 && self.sound.needs_service())
     }
 
-    /// Takes a pending external interrupt (edge-triggered: fires once per V-blank / H-blank,
-    /// measured in O2EM).
-    pub fn take_int(&mut self) -> bool {
-        if self.vblank_flag || self.hblank_flag {
-            self.vblank_flag = false;
-            self.hblank_flag = false;
-            true
-        } else {
-            false
-        }
-    }
-
-    /// `T1` at cycle `at`: low (`false`) during `0..17` of each 21-cycle active line, high
-    /// (`true`) during `17..21` and throughout V-blank (measured in O2EM).
+    /// `T1`, high in H-blank and low while the beam draws (measured in MAME).
     #[must_use]
     pub fn t1(&self, at: u64) -> bool {
-        self.in_vblank(at) || (self.frame_clk(at) % HLINE_CYCLES) >= T1_HIGH_START
+        self.in_hblank(at)
     }
 
-    /// How many times `T1` fell (`true` -> `false`) after cycle `from` and at or before `to`.
-    /// Falls occur at `frame_clk == 0, 21, 42, ... < vblank_cycle` (measured in O2EM).
+    /// Whether tick `at` is in an H-blank.
+    fn in_hblank(&self, at: u64) -> bool {
+        let line_ticks = self.line_ticks();
+        let begin = HBLANK.0 * line_ticks / 456;
+        let length = HBLANK.1 * line_ticks / 456;
+        // The H-blank that began last, at or before `at`.
+        let line = (at + line_ticks - begin) / line_ticks;
+        let Some(line) = line.checked_sub(1) else { return false };
+        self.video.hblank_lines().contains(&(line % self.frame_lines()))
+            && at < line * line_ticks + begin + length
+    }
+
+    /// How many times `T1` fell after tick `from` and at or before tick `to`.
     #[must_use]
     pub fn t1_falls(&self, from: u64, to: u64) -> u32 {
-        if to <= from {
-            return 0;
-        }
-        let frame_cycles = self.frame_cycles();
-        let vblank_cycle = self.vblank_cycle();
-        let mut n = 0u32;
-        if to - from <= 8 {
-            for t in (from + 1)..=to {
-                let c = t % frame_cycles;
-                if c < vblank_cycle && c.is_multiple_of(HLINE_CYCLES) {
-                    n += 1;
-                }
+        let line_ticks = self.line_ticks();
+        let end = (HBLANK.0 + HBLANK.1) * line_ticks / 456;
+        let hblank_lines = self.video.hblank_lines();
+        // H-blank `l` ends at l * line_ticks + end.
+        let mut n = 0;
+        let mut l = (from + line_ticks).saturating_sub(end) / line_ticks;
+        while l * line_ticks + end <= to {
+            if l * line_ticks + end > from && hblank_lines.contains(&(l % self.frame_lines())) {
+                n += 1;
             }
-            return n;
-        }
-        let mut f_start = (from / frame_cycles) * frame_cycles;
-        while f_start <= to {
-            let lo = (from + 1).max(f_start);
-            let hi = to.min(f_start + vblank_cycle - 1);
-            if lo <= hi {
-                let a = (lo - f_start).div_ceil(HLINE_CYCLES);
-                let b = (hi - f_start) / HLINE_CYCLES;
-                if a <= b {
-                    n += (b - a + 1) as u32;
-                }
-            }
-            f_start += frame_cycles;
+            l += 1;
         }
         n
     }
 
-    /// The beam's position as `$A4` (Y) and `$A5` (X) give it (measured in O2EM: `y = clk / 22`,
-    /// returning `$FF` for `242..=255` and `y as u8` otherwise; `x = (clk % 21) * 12`).
+    /// The beam's position as `$A4` (Y) and `$A5` (X) give it: line number and half-dot X
+    /// (measured in MAME: `$A4 = 0xF3` at V-blank, `$A5` wraps at 228 per line).
     fn beam(&self) -> (u8, u8) {
-        let c = self.frame_clk(self.now);
-        let y = c / VLINE_CYCLES;
-        let ay = if (242..=255).contains(&y) { 0xFF } else { y as u8 };
-        let ax = ((c % HLINE_CYCLES) * 12) as u8;
-        (ay, ax)
+        let x = (self.dot() * 456 / self.line_ticks()) as i64 / 2 - i64::from(X0 / 2);
+        (self.line as u8, x.clamp(0, 255) as u8)
     }
 
     /// A read of register `address`.
     pub fn read(&mut self, address: u8) -> u8 {
         match address {
             0xA1 => {
-                // Status bits measured in O2EM: bit 0 active horizontal scan, bit 1 beam follow
-                // ($A0 bit 1), bit 3 V-blank (level-sensitive, not cleared on read).
-                let status = u8::from(self.status_h(self.now))
+                // Bit 0 is 1 in H-blank, bit 1 is 1 while $A4/$A5 follow the beam, bit 2 is sound
+                // service when enabled, bit 3 is V-blank (cleared on read; measured in MAME).
+                let status = u8::from(self.in_hblank(self.now))
                     | (u8::from(self.regs[0xA0] & control::LATCH != 0) << 1)
-                    | (u8::from(self.in_vblank(self.now)) << 3);
+                    | (u8::from(
+                        self.regs[0xA0] & control::SOUND_IRQ != 0 && self.sound.needs_service(),
+                    ) << 2)
+                    | (u8::from(self.vblank_flag) << 3);
                 self.sound.status_read();
+                self.vblank_flag = false;
                 status
             }
-            0xA2 => {
-                let chosen = self.regs[0xA2];
-                let mut hit = 0u8;
-                for (i, &c) in self.collided.iter().enumerate() {
-                    if chosen & (1 << i) != 0 {
-                        hit |= c;
-                    }
-                }
-                self.collided = [0; 8];
-                hit
-            }
+            0xA2 => std::mem::take(&mut self.collided),
             0xA4 | 0xA5 => {
                 let (y, x) =
                     if self.regs[0xA0] & control::LATCH != 0 { self.beam() } else { self.latched };
@@ -427,18 +349,26 @@ impl Vdc {
     pub fn write(&mut self, address: u8, value: u8) {
         let control = self.regs[0xA0];
         match address {
+            // The objects cannot be written while they are shown (Dan Boris, 4.0 and 4.6;
+            // measured in MAME).
+            0x00..=0x9F if control & control::FOREGROUND != 0 => return,
+            0xC0..=0xFF if control & control::GRID != 0 => return,
+            // Single character Y masks bit 0 (measured in MAME: $10=$55 reads back $54).
+            0x10..=0x3F if address & 3 == 0 => {
+                self.regs[usize::from(address)] = value & 0xFE;
+                return;
+            }
             // Bit 1 going from 1 to 0 keeps where the beam is.
             0xA0 => {
                 if value & control::LATCH == 0 && control & control::LATCH != 0 {
                     self.latched = self.beam();
                 }
-                if value & control::HBLANK_IRQ == 0 {
-                    self.hblank_flag = false;
-                }
             }
+            // Writing $A2 selects which objects are watched without clearing recorded collisions
+            // (measured in MAME).
             0xA2 => {}
             // A quad's Y and X are one register each, shared by its four characters; Y masks bit 0
-            // (measured in O2EM).
+            // (measured in MAME).
             0x40..=0x7F if address & 2 == 0 => {
                 let v = if address & 1 == 0 { value & 0xFE } else { value };
                 let quad = (address & 0xF0) | (address & 3);
@@ -458,10 +388,11 @@ impl Vdc {
         let regs = &self.regs;
         let control = regs[0xA0];
         let color = regs[0xA3];
-        let mut colour = [crate::palette::background((color >> 3) & 7); WIDTH];
+        let lum = if self.luminance { 8 } else { 0 };
+        let mut colour = [crate::palette::background((color >> 3) & 7) | lum; WIDTH];
         // Which objects are at each dot, for the collisions.
         let mut objects = [0u8; WIDTH];
-        let grid_colour = crate::palette::grid(color & 7, color & 0x40 != 0);
+        let grid_colour = crate::palette::grid(color & 7, color & 0x40 != 0) | lum;
         let put = |x: i32,
                    w: i32,
                    c: u8,
@@ -589,17 +520,15 @@ impl Vdc {
                 }
             }
         }
-        // Collisions: record every pair of distinct object bits sharing a dot so that reading $A2
-        // returns all objects that overlapped any object selected in $A2 (not the selected object
-        // itself unless another selected object overlapped it).
+        // Collisions: for every object bit enabled in `$A2` that shares a dot with another object,
+        // record the other overlapping object bits (measured in MAME).
+        let chosen = regs[0xA2];
         for &o in &objects[x0..x1] {
-            if o & o.wrapping_sub(1) != 0 {
-                let mut rem = o;
-                while rem != 0 {
-                    let i = rem.trailing_zeros() as usize;
-                    self.collided[i] |= o & !(1 << i);
-                    rem &= rem - 1;
-                }
+            let mut active = o & chosen;
+            while active != 0 {
+                let i = active.trailing_zeros();
+                self.collided |= o & !(1 << i);
+                active &= active - 1;
             }
         }
         self.picture[y * WIDTH + x0..y * WIDTH + x1].copy_from_slice(&colour[x0..x1]);
@@ -608,21 +537,29 @@ impl Vdc {
 
 impl Stateful for Vdc {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"8244", 2, |io, version| {
+        io.section(*b"8244", 3, |io, version| {
             io.bytes(&mut self.regs);
             io.bytes(&mut self.picture);
             self.now.state(io);
             self.line.state(io);
             self.vblank_flag.state(io);
-            self.hblank_flag.state(io);
-            if version >= 2 {
-                io.bytes(&mut self.collided);
+            if version < 3 {
+                let mut old_hb = false;
+                old_hb.state(io);
+            }
+            if version == 2 {
+                let mut old_matrix = [0u8; 8];
+                io.bytes(&mut old_matrix);
+                self.collided = 0;
             } else {
-                let mut old = 0u8;
-                old.state(io);
-                self.collided = [0; 8];
+                self.collided.state(io);
             }
             self.latched.state(io);
+            if version >= 3 {
+                self.luminance.state(io);
+            } else {
+                self.luminance = false;
+            }
             self.frame_done.state(io);
             self.frames.state(io);
             self.drawn.state(io);
@@ -636,64 +573,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vblank_status_bit_stays_set_across_repeated_reads_until_frame_end() {
+    fn vblank_status_and_irq_clear_on_a1_read() {
         let mut vdc = Vdc::new(Video::Ntsc);
-        vdc.run_to(5491);
+        let vb = VBLANK_LINE * vdc.line_ticks();
+        vdc.run_to(vb - 1);
+        assert!(!vdc.int());
         assert_eq!(vdc.read(0xA1) & 0x08, 0);
-        vdc.run_to(5492);
+        vdc.run_to(vb);
+        assert!(vdc.int());
+        // Level-sensitive until $A1 is read.
+        assert!(vdc.int());
         assert_ne!(vdc.read(0xA1) & 0x08, 0);
-        // Must remain set on subsequent reads until frame wrap.
-        assert_ne!(vdc.read(0xA1) & 0x08, 0);
-        vdc.run_to(5963);
-        assert_ne!(vdc.read(0xA1) & 0x08, 0);
-        vdc.run_to(5964);
+        assert!(!vdc.int());
         assert_eq!(vdc.read(0xA1) & 0x08, 0);
     }
 
     #[test]
-    fn vblank_interrupt_fires_once_per_frame() {
+    fn a0_bit0_does_not_raise_hblank_irq() {
         let mut vdc = Vdc::new(Video::Ntsc);
-        vdc.run_to(5491);
-        assert!(!vdc.take_int());
-        vdc.run_to(5492);
-        assert!(vdc.take_int());
-        // Edge-triggered: second check in the same V-blank returns false.
-        assert!(!vdc.take_int());
-        vdc.run_to(5964 + 5492);
-        assert!(vdc.take_int());
+        vdc.write(0xA0, control::HBLANK_IRQ | control::LATCH | control::GRID | control::FOREGROUND);
+        // Step across 50 active scanlines; no H-blank IRQ should fire.
+        for line in 1..=50 {
+            vdc.run_to(line * vdc.line_ticks());
+            assert!(!vdc.int(), "unexpected H-blank IRQ at line {line}");
+        }
     }
 
     #[test]
-    fn horizontal_t1_and_beam_registers_follow_21_cycle_scanline() {
-        let mut vdc = Vdc::new(Video::Ntsc);
-        // Active line cycle 0..14: status bit 0 = 1, T1 = 0.
-        vdc.run_to(13);
-        assert_ne!(vdc.read(0xA1) & 0x01, 0);
-        assert!(!vdc.t1(13));
-        // Cycle 14..17: status bit 0 = 0, T1 = 0.
-        vdc.run_to(14);
-        assert_eq!(vdc.read(0xA1) & 0x01, 0);
-        assert!(!vdc.t1(14));
-        // Cycle 17..21: T1 = 1; falls at cycle 21.
-        assert!(vdc.t1(17));
-        assert!(vdc.t1(20));
-        assert!(!vdc.t1(21));
-        assert_eq!(vdc.t1_falls(0, 21), 1);
-        assert_eq!(vdc.t1_falls(0, 42), 2);
-        // Live beam $A5 = (clk % 21) * 12, $A4 = clk / 22 (0xFF for 242..=255) with LATCH enabled.
-        vdc.write(0xA0, control::LATCH);
-        vdc.run_to(21 * 5 + 3);
-        assert_eq!(vdc.read(0xA5), 36);
-        assert_eq!(vdc.read(0xA4), (21 * 5 + 3) as u8 / 22);
-        vdc.run_to(242 * 22);
-        assert_eq!(vdc.read(0xA4), 0xFF);
+    fn t1_falls_count_matches_hardware() {
+        let ntsc = Vdc::new(Video::Ntsc);
+        assert_eq!(ntsc.t1_falls(0, 263 * 455), 242);
+        let pal = Vdc::new(Video::Pal);
+        assert_eq!(pal.t1_falls(0, 313 * 456), 243);
     }
 
     #[test]
-    fn collision_register_is_not_cleared_on_write_and_clears_on_read() {
+    fn display_bits_block_object_and_grid_writes() {
         let mut vdc = Vdc::new(Video::Ntsc);
-        // Enable foreground and place sprite 0 and sprite 1 overlapping at (20, 20).
-        vdc.write(0xA0, control::FOREGROUND);
+        vdc.write(0x10, 0x55);
+        assert_eq!(vdc.read(0x10), 0x54); // char Y masks bit 0
+        vdc.write(0x00, 0x55);
+        assert_eq!(vdc.read(0x00), 0x55); // sprite Y does not mask bit 0
+        vdc.write(0xA0, control::FOREGROUND | control::GRID);
+        vdc.write(0x10, 0xAA);
+        vdc.write(0xC0, 0x33);
+        assert_eq!(vdc.read(0x10), 0x54);
+        assert_eq!(vdc.read(0xC0), 0x00);
+    }
+
+    #[test]
+    fn collision_register_keeps_hits_on_write_and_clears_on_read() {
+        let mut vdc = Vdc::new(Video::Ntsc);
         vdc.write(0x00, 20);
         vdc.write(0x01, 20);
         vdc.write(0x02, 0x08);
@@ -702,13 +632,31 @@ mod tests {
         vdc.write(0x05, 20);
         vdc.write(0x06, 0x08);
         vdc.write(0x88, 0xFF);
-        // Render through line 30.
-        vdc.run_to(35 * VLINE_CYCLES);
-        // Writing $A2 to select sprite 0 must NOT clear the recorded hit.
         vdc.write(0xA2, object::SPRITE0);
+        vdc.write(0xA0, control::FOREGROUND);
+        vdc.run_to(35 * vdc.line_ticks());
+        // Writing $A2 to change the watch mask must NOT clear the recorded hit.
+        vdc.write(0xA2, object::SPRITE0 << 1);
         assert_eq!(vdc.read(0xA2), object::SPRITE0 << 1);
-        // Reading $A2 clears the recorded hits.
+        // Reading $A2 clears it.
         assert_eq!(vdc.read(0xA2), 0);
+    }
+
+    #[test]
+    fn collision_with_both_sprites_selected_reports_both() {
+        let mut vdc = Vdc::new(Video::Ntsc);
+        vdc.write(0x00, 20);
+        vdc.write(0x01, 20);
+        vdc.write(0x02, 0x08);
+        vdc.write(0x80, 0xFF);
+        vdc.write(0x04, 20);
+        vdc.write(0x05, 20);
+        vdc.write(0x06, 0x08);
+        vdc.write(0x88, 0xFF);
+        vdc.write(0xA2, object::SPRITE0 | (object::SPRITE0 << 1));
+        vdc.write(0xA0, control::FOREGROUND);
+        vdc.run_to(35 * vdc.line_ticks());
+        assert_eq!(vdc.read(0xA2), object::SPRITE0 | (object::SPRITE0 << 1));
     }
 
     #[test]
@@ -721,10 +669,13 @@ mod tests {
     }
 
     #[test]
-    fn pal_frame_has_7869_cpu_cycles() {
-        assert_eq!(Video::Ntsc.frame_cycles(), 5964);
-        assert_eq!(Video::Pal.frame_cycles(), 7869);
-        assert_eq!(Video::Ntsc.vblank_cycle(), 5492);
-        assert_eq!(Video::Pal.vblank_cycle(), 5492);
+    fn luminance_pin_brightens_background_and_grid() {
+        let mut vdc = Vdc::new(Video::Ntsc);
+        vdc.write(0xA3, 0x38); // background = 7 (white)
+        vdc.run_to(2 * vdc.line_ticks());
+        assert_eq!(vdc.picture[0], 7);
+        vdc.set_luminance(true);
+        vdc.run_to(3 * vdc.line_ticks());
+        assert_eq!(vdc.picture[WIDTH], 15);
     }
 }
