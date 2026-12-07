@@ -6,12 +6,17 @@
 //! [`EMULATOR`], and a front end takes the core as [`CORE`].
 #![deny(unsafe_code)]
 
+use std::path::Path;
+
+use forge_app::files;
 use forge_app::screen::Screen;
 use forge_app::standalone::{
     Button, Console, Core, Emulator, Input, Opens, PLAYERS, Setting, Start, Values,
 };
 use odemu_core::input::stick;
-use odemu_core::{Console as O2, HEIGHT, Input as Held, Settings, Video, WIDTH, palette};
+use odemu_core::{
+    Cartridge, Console as O2, HEIGHT, Input as Held, Settings, Video, WIDTH, palette,
+};
 
 const fn button(name: &'static str, pad: &'static str) -> Button {
     Button { name, pad }
@@ -109,7 +114,7 @@ fn key_bit(name: &str) -> u64 {
 static SETTINGS: [Setting; 1] = [Setting {
     name: "region",
     label: "Region",
-    values: Values::Choice(&["NTSC (Odyssey²)", "PAL (Videopac)"]),
+    values: Values::Choice(&["Auto", "NTSC (Odyssey 2)", "PAL (Videopac)"]),
     default: 0,
     at_reset: true,
     on_controls: false,
@@ -129,8 +134,48 @@ pub static EMULATOR: Emulator = Emulator {
 Joystick: a gamepad's D-pad or left stick and bottom button, or the arrows and the app's fire key
 Keyboard: the console's keys on the same keys (letters, digits, space, Enter, Backspace for clear)
 Game select: a number key, or the gamepad's start (1), select (2), left (3), top (4)",
-    load: |game, start| Ok(Box::new(Game::load(game, start)?)),
+    load: |game, start| Ok(Box::new(Game::load(game, start, None)?)),
 };
+
+/// Best-effort TV standard from parenthesized or bracketed region tags in a file's name
+/// (No-Intro, GoodTools, TOSEC). Returns `None` when no region tag is recognized.
+///
+/// Multi-region tags that include an NTSC market such as `(USA, Europe)` or `(UE)` pick NTSC, as
+/// those cartridges were authored for 60 Hz; Brazil's Philips Odyssey used 60 Hz PAL-M (8244).
+fn region_from_name(name: &str) -> Option<Video> {
+    let mut saw_ntsc = false;
+    let mut saw_pal = false;
+    let mut rest = name;
+    while let Some(open_at) = rest.find(['(', '[']) {
+        let close = if rest.as_bytes()[open_at] == b'(' { ')' } else { ']' };
+        let after = &rest[open_at + 1..];
+        let Some(close_at) = after.find(close) else {
+            break;
+        };
+        let group = &after[..close_at];
+        for raw in group.split([',', ';', '+', '/']) {
+            let token = raw.trim().to_ascii_lowercase();
+            match token.as_str() {
+                "usa" | "us" | "u" | "ue" | "us-eu" | "eu-us" | "canada" | "ca" | "brazil"
+                | "br" | "japan" | "jp" | "j" | "ntsc" | "world" | "w" | "odyssey 2"
+                | "odyssey2" => saw_ntsc = true,
+                "europe" | "eur" | "eu" | "e" | "france" | "fr" | "f" | "germany" | "de" | "g"
+                | "uk" | "united kingdom" | "netherlands" | "nl" | "italy" | "it" | "spain"
+                | "es" | "sweden" | "se" | "australia" | "au" | "pal" | "videopac" | "g7000"
+                | "g7400" => saw_pal = true,
+                _ => {}
+            }
+        }
+        rest = &after[close_at + 1..];
+    }
+    if saw_ntsc {
+        Some(Video::Ntsc)
+    } else if saw_pal {
+        Some(Video::Pal)
+    } else {
+        None
+    }
+}
 
 struct Game {
     console: O2,
@@ -143,10 +188,25 @@ struct Game {
 }
 
 impl Game {
-    fn load(game: &[u8], start: &Start) -> Result<Self, String> {
-        let video = if start.settings()[0] == 1 { Video::Pal } else { Video::Ntsc };
+    /// Opens a game by its path so "Auto" can inspect filename region tags (the cartridges carry
+    /// no header).
+    fn open(path: &Path, start: &Start) -> Result<Box<dyn Console>, String> {
+        let game = files::read_game(path, &["bin", "rom"])?;
+        let name = path.file_name().and_then(|n| n.to_str());
+        Ok(Box::new(Self::load(&game, start, name)?))
+    }
+
+    fn load(game: &[u8], start: &Start, name: Option<&str>) -> Result<Self, String> {
+        let cartridge = Cartridge::load(game).map_err(|e| e.to_string())?;
+        let video = match start.settings()[0] {
+            1 => Video::Ntsc,
+            2 => Video::Pal,
+            _ => name
+                .and_then(region_from_name)
+                .unwrap_or_else(|| if cartridge.is_xrom() { Video::Pal } else { Video::Ntsc }),
+        };
         let settings = Settings { video, ..Settings::default() };
-        let console = O2::load(game, &settings).map_err(|e| e.to_string())?;
+        let console = O2::with_bios(cartridge, Box::new(*odemu_core::BIOS), &settings);
         let colours = palette::RGB.map(|[r, g, b]| [r, g, b, 0xFF]);
         Ok(Self { console, keys: 0, data: game.to_vec(), colours })
     }
@@ -245,8 +305,9 @@ impl Console for Game {
     }
 }
 
-/// The core as a front end takes it: a game is a file that is read whole.
-pub static CORE: Core = Core { emulator: &EMULATOR, opens: Opens::Files };
+/// The core as a front end takes it: a game is opened by its path so "Auto" can read filename
+/// region tags.
+pub static CORE: Core = Core { emulator: &EMULATOR, opens: Opens::Paths(Game::open) };
 
 /// What the desktop knows the app by: its id, its icon and its desktop entry (forge-app's
 /// `desktop`). A front end can show the icon too.
@@ -260,7 +321,7 @@ pub const DESKTOP: forge_app::desktop::App = forge_app::desktop::App {
 #[cfg(not(target_os = "android"))]
 pub fn main() -> std::process::ExitCode {
     forge_app::desktop::set(DESKTOP);
-    forge_app::standalone::main(&EMULATOR)
+    forge_app::standalone::main_with_paths(&EMULATOR, Game::open)
 }
 
 /// Where Android starts the app (forge-app's NativeActivity). A front end with several cores in
@@ -269,15 +330,105 @@ pub fn main() -> std::process::ExitCode {
 #[allow(unsafe_code, reason = "the activity finds the app by this name")]
 #[unsafe(no_mangle)]
 fn android_main(app: forge_app::standalone::AndroidApp) {
-    forge_app::standalone::android_main(&EMULATOR, app);
+    forge_app::standalone::android_main_with_paths(&EMULATOR, Game::open, app);
 }
 
 #[cfg(test)]
 mod tests {
+    use forge_app::standalone::Start;
+    use odemu_core::Video;
+
+    use super::{Game, region_from_name};
+
     #[test]
     fn every_key_is_the_consoles() {
         for (host, name) in super::KEYS {
             assert!(super::key_bit(name) != 0, "{host} -> {name}");
         }
+    }
+
+    #[test]
+    fn region_tags_detect_pal_and_ntsc() {
+        for pal in [
+            "Frogger (Europe).zip",
+            "4 in 1 Row (Europe).zip",
+            "4 en 1 Ligne (France).zip",
+            "Quiz (Germany).bin",
+            "Popeye (Europe) (Alt).zip",
+            "Tutankham (Europe) (Proto).zip",
+            "Game (E).rom",
+            "Game [PAL].bin",
+            "Game (Videopac).bin",
+        ] {
+            assert_eq!(region_from_name(pal), Some(Video::Pal), "{pal}");
+        }
+        for ntsc in [
+            "Blockout + Breakdown (USA, Europe).zip",
+            "K.C. Munchkin (USA).zip",
+            "Super Cobra (Brazil) (En).zip",
+            "Hockey (Canada).zip",
+            "Game (U).bin",
+            "Game (UE).bin",
+            "Game [NTSC].bin",
+        ] {
+            assert_eq!(region_from_name(ntsc), Some(Video::Ntsc), "{ntsc}");
+        }
+        for unknown in ["game.bin", "game (En).bin", "game (Proto).zip", "game (Alt).rom"] {
+            assert_eq!(region_from_name(unknown), None, "{unknown}");
+        }
+    }
+
+    #[test]
+    fn auto_region_falls_back_to_xrom_and_respects_manual_override() {
+        let standard = vec![0u8; 2048];
+        let mut xrom = vec![0u8; 4096];
+        xrom[0x402] = 0x04;
+        xrom[0x403] = 0x09;
+
+        let auto = Start::for_tests(&[0]);
+        let ntsc = Start::for_tests(&[1]);
+        let pal = Start::for_tests(&[2]);
+
+        assert_eq!(
+            Game::load(&standard, &auto, Some("Frogger (Europe).zip"))
+                .unwrap()
+                .console
+                .settings()
+                .video,
+            Video::Pal
+        );
+        assert_eq!(
+            Game::load(&standard, &auto, Some("Blockout + Breakdown (USA, Europe).zip"))
+                .unwrap()
+                .console
+                .settings()
+                .video,
+            Video::Ntsc
+        );
+        assert_eq!(
+            Game::load(&xrom, &auto, Some("untagged.bin")).unwrap().console.settings().video,
+            Video::Pal
+        );
+        assert_eq!(
+            Game::load(&standard, &auto, Some("untagged.bin")).unwrap().console.settings().video,
+            Video::Ntsc
+        );
+        // Explicit user overrides win over tags and hardware hints.
+        assert_eq!(
+            Game::load(&standard, &ntsc, Some("Frogger (Europe).zip"))
+                .unwrap()
+                .console
+                .settings()
+                .video,
+            Video::Ntsc
+        );
+        assert_eq!(
+            Game::load(&standard, &pal, Some("K.C. Munchkin (USA).zip"))
+                .unwrap()
+                .console
+                .settings()
+                .video,
+            Video::Pal
+        );
     }
 }
