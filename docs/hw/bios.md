@@ -33,11 +33,16 @@ Found with `odemu-dev bios GAME --calls N` and `handoff`, over the library (131 
   - The cartridge's $40A usually jumps to **$044** with A = R4 (bank 0), the place in a tune: it
     plays the next note (the 8244's sound registers $A7-$AA), sets R3 to how many frames it lasts
     and R4 to the next note, and returns from the interrupt.
-- **Game select ($2C3):** clears the 8244's objects to $F8, $A0 to $28, the sound register to
-  $55 $55 $55 and sound off, and waits for a key with interrupts on. Then it jumps to the
-  cartridge's $408 with register bank 1, the key in A and R1: row × 8 + (7 − column) of the
-  keyboard's matrix (key 0 is $07, 1 is $06, 9 is $0E, A is $27, the space bar $0B). Ours shows
-  its own prompt.
+- **Game select ($2C3):** clears the CPU's RAM $20-$3F, the RAM and the 8244 as $0F1 does (objects
+  and the sound registers to 0, characters to $F8), then **$2C8**: display off, the prompt SELECT
+  GAME in single characters at Y = $70 from X = $28, each letter in the next colour, display on,
+  the tune at $4A, and each frame (with interrupts on) $0B0 until a new key. Then the key's beep,
+  the characters cleared, and the cartridge's $408 with register bank 1, the key in A and R1: row
+  × 8 + (7 − column) of the keyboard's matrix (key 0 is $07, 1 is $06, 9 is $0E, A is $27, the
+  space bar $0B). Bank 1's R3 to R6 are what the prompt's loop leaves ($80, $70, $58, $1A) and bank
+  0's R1 and R7 the key. Multi-game cartridges such as Catch the Ball call $2C8 for their own
+  select. Ours writes, reads and gives the cartridge the same (`taps`: Alien Invaders - Plus,
+  Catch the Ball, from power on to $408).
 
 ## Two banks
 
@@ -53,19 +58,22 @@ the original has no second bank, and the switch does nothing with it, or for a c
 
 | Address | Games | What it does, as found |
 |---|---|---|
-| $0B0 | 42 | Reads the keyboard: rows 0 to 5 through port 2 (F0 + row) with the keyboard on and the RAM off; with a key, 48 reads more, bank 0's R1 its code (row × 8 + 7 − column), R0 its column's bits and row, A and R7 the code, with bits 7 and 6 when R7 had the same code (still held); with none A and R7 are FF and R0 F6. R2 = 0, R6 the port 1 it gets back. Every key matches the original (`odemu-dev notes --only 0B0 --keys ...`) |
+| $0B0 | 42 | Reads the keyboard: port 1's bits 3 and 4 set and bit 2 cleared, rows 0 to 5 through port 2 (F0 + row, 10 cycles a row, counted in R2); with a key, 48 reads more (7 cycles each, counted in R2), bank 0's R1 its code (row × 8 + 7 − column), R0 its column's bits and row, A and R7 the code, with bits 7 and 6 when R7 had the same code (still held); with none A and R7 are FF and R0 F6. R2 = 0, R6 the port 1 it gets back. Every key matches the original (`odemu-dev notes --only 0B0 --keys ...`) |
+| $0BA | 2 | $0B0's scan from the row in R0 (port 2 = R0), without $0B0's start: the same reads and results. Matches (`taps`: 4 in 1 Row) |
 | $0E7 | 110 | Port 1 for the 8244: bit 3 low, bit 4 high, bit 6 low; the others kept |
 | $0EC | 104 | Port 1 for the RAM: bit 3 high, bits 4 and 6 low |
 | $11C | 85 | Display off: R0 = $A0, A = $A0 with bits 5 and 3 cleared, written back |
 | $127 | 78 | Display on: R0 = $A0, A = $A0 with bits 5 and 3 set, written back |
 | $134 | 38 | Port 1 for the 8244; R0 = $3F and the CPU's RAM byte $3F gets bit 7; A is it |
-| $0F1 | 24 | $0E7, the CPU's RAM $20 to $3F = 0 (the frame counter and the flags too), then $0FE, then interrupts on |
+| $0F1 | 24 | $0E7, the CPU's RAM $20 to $3F = 0 (the frame counter and the flags too), interrupts on, then $0FE (in the original's time: 137 cycles to $0FE's port 1) |
 | $0FE | 2 | Port 1 for the RAM (bits 3 and 4 high, then 4 and 6 low), the RAM's $FF to $00 = 0 from the top down, then $106 |
 | $102 | 1 | The RAM's $7F to $00 = 0 with port 1 as it is, then $106 |
 | $106 | 2 | Port 1 for the 8244 (bits 3 and 4 high, then 3 and 6 low), display off ($11C), the 8244's $FF to $80 = 0 and $7F to $00 = $F8 from the top down, display on ($A0 = $28). R0 and R1 end at 0, the flags are kept. The writes, registers and RAM match the original's (`taps`, `notes --regs`: The Blobbers, Q-Bert, Buraco Negro, Robot City, Frogger); the RAMs are cleared at 4 cycles a byte |
+| $13D | 21 | Waits for a new key: each frame, as $176 (interrupts on), $0B0, until a key that was not held before (bit 7 clear). A, bank 0's R1 and R7 its code. The same writes and reads as the original's over 320 frames (`taps`: Speedway, Computer Programmer) |
 | $15D | 3 | The next random number: bank 1's R5 and R6 change, A is R6 |
 | $1B0 | 10 | The clock, in the second bank: minutes in the RAM's $01 and seconds in $02, in BCD. When the frame counter's low 6 bits are $3B (once a second): one second less (00 seconds are 59 and a minute less; at 00:00 bit 7 of the frame counter instead, and the clock stops), or with bit 6 of the frame counter one second more (60 seconds a minute more, 60 minutes 00); then the four digits through the update queue to the 8244's $42, $52, $56 and $4A (2-byte records: pointer and colour, at Y = R4, colour R6). Otherwise A = the counter's low 6 bits xor $3B. Every case matches (`notes --only 1B0 --set 3E=.. --set ram:01=..`) |
 | $17C | 11 | In the second bank. A as two digits (its high and low 4 bits, characters 0 to 15) at R3 and R3 + 8, R4, colour R6, for the 8244's objects from R1, through the update queue: a record at $7F of 8 bytes, then 0; the ninth bit of each pointer in the colour's bit 0 (set also when Y / 2 is 0, as the original's subtraction gives). Port 1 as $0EC, then $134. Gives back A and $3F as the flags with bit 7, R0 = $3F, R2 = A, R3 + 16, R5 and R6 the second character's. Every value matches (`notes --only 17C --vary A --set R4=... --set R6=... --regs`) |
+| $1FC | 2 | In the second bank. $1B0's four digits through the update queue, without a tick and with port 1 as it is; then port 1 for the 8244 and bit 7 of the flags, as $1B0 ends. Matches (`taps`: Catch the Ball) |
 | $23A | 10 | The clock's frame, in the second bank: quads 0 and 1 at Y = R4, X = R3 and R3 + 8, a colon (character $0A) in quad 0's second character and spaces ($0C) in quad 0's fourth and quad 1's third and fourth, colour R6. R0 = $60, R1 = $51, A the colour. Matches (`taps`: Bowling + Basketball) |
 | $3B1 | 15 | In the second bank. R2 and R3's low 4 bits are y and x (F is -1): R0 = y × 16 + x. When (x, y) is one of 7 steps, R1 is its number and A is 0: (+1, +1) 7, (+1, 0) 6, (+1, −1) 5, (0, −1) 4, (−1, −1) 3, (−1, 0) 2, (−1, +1) 1, tried from 7 down, 10 cycles each as the original; otherwise R1 = 0 and A = R0 xor $1F. Carry clear. Every value matches (`odemu-dev notes --only 3B1 --vary R2 --set R3=... --regs`); ours takes about 10 cycles more |
 | $3EA | 42 | Puts a character: R0 its slot in the 8244, R3 X, R4 Y, R5 its number, R6 its colour (bits 1 to 3). The 8244's pointer is number × 8 − Y/2, in 9 bits (the 8244's rule, `vdc.md`); at a quad's first character, Y and X go to all four. Then R0 is the next slot |

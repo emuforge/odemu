@@ -45,14 +45,31 @@ irq_end:
         mov a,r5
         retr
 
-; ---- $01A: the V-blank work: counts the frame (0 to 59), and plays the tune.
+; ---- $01A: the V-blank work: counts the frame (0 to 59), and plays the tune. In the original's
+; order and time (seen with odemu-dev taps: $A2 read 7 cycles after $01A): the count, the collision
+; register into $3D, the count's wrap.
         org $01A
 vblank: mov r0,#FRAMES
 ; ---- $01C: the same, with R0 already at the frame counter.
         org $01C
 vblank_count:
         inc @r0
-        jmp vblank_wrap
+        mov r1,#VDC_COLLIDE
+        movx a,@r1
+        mov r1,#COLLIDED
+        mov @r1,a
+        ; The frame counter's low 6 bits go from 0 to 59 and round again, its bits 7 and 6 kept
+        ; (seen: $3B to 0, $7B to $40, $BB to $80).
+        mov a,@r0
+        anl a,#$3F
+        xrl a,#$3C
+        jnz .counted
+        mov a,@r0
+        anl a,#$C0
+        mov @r0,a
+.counted:
+        inc r0
+        jmp vblank_2
 
 ; ---- $032: the tune's frames, for a game that runs its own interrupt: while a tune plays (bit 6
 ; of the flags), R3 (bank 0) counts down, and at 0 the cartridge's $40A gets the flags,
@@ -89,7 +106,7 @@ play:   jmp play_2
 keys:   sel rb0
         in a,p1
         mov r6,a
-        orl p1,#$10
+        orl p1,#$18
         anl p1,#$FB
         jmp keys_scan
 
@@ -104,15 +121,15 @@ flush_now:
         org $098
 show:   movd p5,a
 
-; ---- $0E7: port 1 for the 8244.
+; ---- $0E7: port 1 for the 8244 (bits 3 and 4 set first, as the original's).
         org $0E7
-vdc_on: orl p1,#$10
+vdc_on: orl p1,#$18
         anl p1,#$B7
         ret
 
-; ---- $0EC: port 1 for the RAM.
+; ---- $0EC: port 1 for the RAM (bits 3 and 4 set first, as the original's).
         org $0EC
-ram_on: orl p1,#$08
+ram_on: orl p1,#$18
         anl p1,#$AF
         ret
 
@@ -121,19 +138,18 @@ ram_on: orl p1,#$08
 ; for the 8244 (bits 3 and 4 high, then 3 and 6 low), display off, $FF-$80 = 0 and $7F-$00 = $F8
 ; from the top down, display on. $102: the RAM's $7F-$00 = 0 with port 1 as it is, then $106. $0FE:
 ; port 1 for the RAM (bits 3 and 4 high, then 4 and 6 low), $FF-$00 = 0, then $106. $0F1: $0E7, the
-; CPU's RAM $20-$3F = 0, then $0FE, then interrupts on. R0 and R1 end at 0 and the flags are kept.
+; CPU's RAM $20-$3F = 0 (4 cycles a byte), interrupts on, then $0FE. R0 and R1 end at 0, the flags kept.
         org $0F1
 clear:  call vdc_on
-        call clear_iram
-        call clear_all
+        clr a
+        mov r0,#$3F
+        mov r1,#$20
+.byte:  mov @r0,a
+        dec r0
+        djnz r1,.byte
         en i
-        ret
-; From R0 down to 0, A; 4 cycles a byte, as the original's.
-clear_down:
-        movx @r0,a
-        djnz r0,clear_down
-        movx @r0,a
-        ret
+        sel rb1
+        ; and on as $0FE.
 
         org $0FE
 clear_all:
@@ -150,12 +166,16 @@ clear_vdc:
         call display_off
         jmp clear_vdc_2
 
-        org $13E
+        org $04D
 clear_all_2:
         anl p1,#$AF
         mov r0,#$FF
-        jmp clear_ram
-        org $1E0
+        clr a
+.byte:  movx @r0,a
+        djnz r0,.byte
+        movx @r0,a
+        jmp clear_vdc
+        org $084
 clear_ram:
         clr a
         call clear_down
@@ -171,17 +191,12 @@ clear_vdc_2:
         mov a,#$F8
         call clear_down
         jmp display_on
-        org $23B
-clear_iram:
-        clr a
-        mov r0,#$3F
-        mov r1,#$20
-        jmp clear_iram_2
         org $146
-clear_iram_2:
-        mov @r0,a
-        dec r0
-        djnz r1,clear_iram_2
+; From R0 down to 0, A; 4 cycles a byte, as the original's.
+clear_down:
+        movx @r0,a
+        djnz r0,clear_down
+        movx @r0,a
         ret
 
 ; ---- $11C: display off: bits 5 and 3 of $A0 cleared, with bank 0's R0; back in bank 1.
@@ -318,10 +333,14 @@ tune:   sel rb0
         org $1B0
 clock:  movd p5,a
 
-; ---- $2C3: game select. Shows our prompt, waits for a key, and starts the cartridge at $408 with
-; the key in A and bank 1's R1: row * 8 + 7 - column of the keyboard's matrix.
+; ---- $2C3: game select: the RAMs and the 8244 cleared as $0F1 does, then $2C8. $2C8: the
+; prompt, a key, and the cartridge's $408 with the key in A and bank 1's R1: row * 8 + 7 - column
+; of the keyboard's matrix (seen with odemu-dev taps: Alien Invaders - Plus, Catch the Ball).
         org $2C3
-select: jmp select_2
+select: call clear
+        jmp select_prompt
+        org $2C8
+        jmp select_prompt
 
 ; ---- $37F, $383, $387 and $38B: the cartridge's bank (port 1's bits 1 and 0) changed, then the
 ; cartridge's $408, in 4 cycles as the original's (seen with odemu-dev taps: Atlantis $B7 to $B6,
@@ -360,20 +379,20 @@ put_char:
 ; ---------------------------------------------------------------------------------------------
 ; The bodies, where there is room.
 
-        org $050
-irq_2:  orl p1,#$10
+        org $18B
+; As long as the original's: 21 cycles from $009 to the cartridge's $406.
+irq_2:  orl p1,#$18
         anl p1,#$B7
+        nop
+        nop
         mov r0,#VDC_STATUS
         movx a,@r0
-        jmp CART_VBLANK
+        jmp irq_3
+        org $237
+irq_3:  jmp CART_VBLANK
 
         org $265
 vblank_2:
-        ; The collision register into $3D (seen: the original's V-blank work reads it first).
-        mov r1,#VDC_COLLIDE
-        movx a,@r1
-        mov r1,#COLLIDED
-        mov @r1,a
         ; F1 tells the program that a frame has passed (seen: set by the V-blank work).
         clr f1
         cpl f1
@@ -382,13 +401,21 @@ vblank_2:
 .tune:  mov r1,#FLAGS
         mov a,@r1
         jb6 .playing
-        jmp irq_end
+        ; As $014, in place, as in the original's time.
+        mov a,r6
+        outl p1,a
+        mov a,r5
+        retr
 .playing:
         djnz r3,.wait
         ; The cartridge's $40A gets the flags, complemented (seen: $BF while a tune plays).
         cpl a
         jmp CART_NOTE
-.wait:  jmp irq_end
+        ; As $014, in place: 2 cycles less, nearer the original's time.
+.wait:  mov a,r6
+        outl p1,a
+        mov a,r5
+        retr
         ; The update queue, as $089 writes it: display off, copy mode, records down from $7F (a
         ; count, an address and the data under them, last first) until a count of 0, then the
         ; display on (as the original does, whatever it was) and bit 7 of the flags cleared.
@@ -481,22 +508,8 @@ sound_2:
         mov r2,a
         jmp irq_end
 
-        org $0D6
-; The frame counter's low 6 bits go from 0 to 59 and round again, its bits 7 and 6 kept (seen in
-; the original's V-blank work: $3B to 0, $7B to $40, $BB to $80).
-vblank_wrap:
-        mov a,@r0
-        anl a,#$3F
-        xrl a,#$3C
-        jnz .counted
-        mov a,@r0
-        anl a,#$C0
-        mov @r0,a
-.counted:
-        inc r0
-        jmp vblank_2
 
-        org $020
+        org $0D7
 tick_2: mov r1,#FLAGS
         mov a,@r1
         jb6 .playing
@@ -510,26 +523,26 @@ tick_2: mov r1,#FLAGS
         org $2AE
 keys_scan:
         mov r0,#$F0
-.row:   mov a,r0
+        mov r2,#6
+; Each row in 10 cycles, as the original's.
+keys_row:
+        mov a,r0
         outl p2,a
         in a,p2
         jb4 .next
         jmp keys_found
 .next:  inc r0
-        mov a,r0
-        xrl a,#$F6
-        jnz .row
+        djnz r2,keys_row
         jmp keys_none
 
         org $14D
 keys_found:
-        ; As long as the original's reads (385 cycles for a key, from odemu-dev notes --keys).
-        mov r2,#55
+        ; 48 reads more, 7 cycles each, as the original's.
+        mov r2,#48
 .again: in a,p2
-        in a,p2
-        djnz r2,.again
         anl a,#$E7
         mov r0,a
+        djnz r2,.again
         ; The code: the row times 8, and 7 less the column.
         swap a
         rr a
@@ -553,7 +566,6 @@ keys_mark:
         org $22F
 keys_none:
         mov a,#$FF
-        mov r2,#0
 keys_end:
         mov r7,a
         mov a,r6
@@ -562,13 +574,6 @@ keys_end:
         sel rb1
         ret
 
-        org $198
-; Game select's beep, the tune at $56 (seen: the cartridge starts with bank 0's R3 = 1, R4 = $56
-; and the flags $40), with $1A2.
-beep:   mov r0,#FLAGS
-        mov @r0,#0
-        mov a,#$56
-        jmp tune
 
         org $08C
 wait_frame_2:
@@ -578,18 +583,26 @@ wait_frame_2:
         jmp .wait
 .done:  ret
 
+        org $198
+new_key_2:
+        call wait_frame
+        call keys
+        jb7 new_key_2
+        ret
+
         org $1B4
-clear_objects:
-        mov r0,#0
-        mov a,#$F8
-.next:  movx @r0,a
-        inc r0
-        mov r2,a
-        mov a,r0
-        jb7 .done
-        mov a,r2
-        jmp .next
-.done:  ret
+; Game select's beep, the tune at $56: the flags $40, bank 0's R3 = 1 and R4 = $56 (seen at the
+; cartridge's $408), with bank 1's R0, so that bank 0's R1 keeps the key as the original's does.
+beep:   mov r0,#FLAGS
+        mov @r0,#$40
+        sel rb0
+        mov r3,#1
+        mov r4,#$56
+        sel rb1
+        ; As long as the original's, between the key and the display off.
+        mov r0,#3
+.wait:  djnz r0,.wait
+        ret
 
 char_pointer_2:
         mov a,r5
@@ -696,25 +709,17 @@ joystick_2:
         mov a,r0
         ret
 
-; Game select: our own prompt, "PICK A GAME", in white, and the tune at $4A; in pieces, where
-; there is room.
+; $2C8: display off, then the prompt as the original shows it: SELECT GAME in single characters
+; from the 8244's $10, at Y = $70 and X from $28, 8 dots apart, each letter in the next colour (the
+; colour byte $04, $06, ... $18); bank 1's R3 to R6 are left as the original leaves them for the
+; cartridge ($80, $70, $58, $1A), from the same loop.
         org $17D
-select_2:
-        dis i
-        mov a,#$B7
-        outl p1,a
+select_prompt:
         call display_off
-        call clear_objects
-        mov r0,#VDC_SOUND_CTRL
-        clr a
-        movx @r0,a
-        mov r0,#VDC_COLOUR
-        movx @r0,a
-        ; The prompt, as single characters from $10.
-        sel rb1
         mov r0,#$10
-        mov r3,#$2C
-        mov r4,#$60
+        mov r3,#$28
+        mov r4,#$70
+        mov r6,#$04
         mov r1,#0
         jmp select_text
 
@@ -724,35 +729,39 @@ select_text:
         add a,#low(prompt)
         movp a,@a
         mov r5,a
-        mov r6,#$0E
         call put_char
+        inc r6
+        inc r6
         inc r1
         mov a,r1
         xrl a,#11
         jnz select_text
         jmp select_keys
-prompt: db 15, 22, 35, 31, 12, 32, 12, 28, 32, 38, 18
+prompt: db $19, $12, $0E, $12, $23, $14, $0C, $1C, $20, $26, $12
 
-        org $0BB
+; ---- $0BA: $0B0's scan from the row in R0 (port 2 gets it), without $0B0's start (seen with
+; odemu-dev taps: 4 in 1 Row, R0 = 0: port 2 = 0, a key read there, A = R7 = bank 0's R1 = 7,
+; port 1 = R6).
+        org $0BA
+keys_from_row:
+        jmp keys_row
+
+        org $0BC
 ; Waits for a key once a frame with $0B0, as the original is seen to: its code (without the bits
 ; of a key still held) in bank 1's R1. $0B0 leaves it in bank 0's R7 too.
 select_keys:
         call display_on
         mov a,#$4A
         call tune
-.scan:  call wait_frame
+        sel rb0
+        mov r7,#$FF
+        sel rb1
+        ; A new key (bit 7 clear): the original waits for the next frame with $0B0's A as it is
+        ; (an interrupt then keeps it in bank 0's R5).
+.wait:  call wait_frame
         call keys
-        inc a
-        jz .scan
-        dec a
-        anl a,#$3F
+        jb7 .wait
         mov r1,a
-        ; Bank 1's R3 to R6 as the original leaves them (seen at the cartridge's $408; games use
-        ; them: Out of This World takes R5).
-        mov r3,#$80
-        mov r4,#$70
-        mov r5,#$58
-        mov r6,#$1A
         jmp select_go
 
         org $1E7
@@ -760,6 +769,7 @@ select_keys:
 ; to $F8, display on, the key's beep (the tune at $56), and the cartridge's $408 with the key in A
 ; and bank 1's R1 (R0 = $40, R2 = 0).
 select_go:
+        call beep
         call display_off
         mov r0,#$10
         mov a,#$F8
@@ -768,20 +778,18 @@ select_go:
         inc r0
         djnz r2,.clear
         call display_on
-        call beep
-        mov r0,#$40
         mov a,r1
         jmp CART_START
 
 ; ---------------------------------------------------------------------------------------------
 ; Entries that games use and ours has no routine for yet: each returns at once. They are written
 ; here so that the assembler refuses a body that runs into one.
-        org $0BA
-        ret
-; ---- $13D: waits for a new key, in the second bank (bios_ext.s).
+; ---- $13D: waits for a new key: each frame (as $176, with interrupts on) $0B0, until a key
+; that was not held before (bit 7 clear); A, bank 0's R1 and R7 its code, as $0B0 leaves them.
+; (Seen with odemu-dev taps: Speedway, Computer Programmer: the frame's interrupt, then $0B0.)
         org $13D
 new_key:
-        movd p5,a
+        jmp new_key_2
 
 ; ---- $197: a character into a queue, $22E: two bytes into one, $261: a character's pointer
 ; with $14B and then as $263: its pointer and colour into the 8244 (in the second bank).
@@ -811,14 +819,14 @@ put_pointer:
 ; ---- $17C: in the second bank (bios_ext.s).
         org $17C
 digits: movd p5,a
+; ---- $1FC: the clock's digits shown, in the second bank (bios_ext.s).
         org $1FC
-        ret
+clock_digits:
+        movd p5,a
 ; ---- $23A: the clock's frame, in the second bank (bios_ext.s).
         org $23A
 clock_frame:
         movd p5,a
-        org $2C8
-        ret
 ; ---- $3B1: in the second bank (bios_ext.s).
         org $3B1
 pos:    movd p5,a

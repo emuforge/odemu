@@ -53,7 +53,7 @@ steps:  db $1F, $0F, $FF, $F0, $F1, $01, $11
         jmp digits
         org $1C0
 digits: mov r2,a
-        orl p1,#$08
+        orl p1,#$18
         anl p1,#$AF
         mov r0,#$7F
         mov a,#8
@@ -65,17 +65,11 @@ digits: mov r2,a
         mov a,r2
         swap a
         call digit
-        mov a,r3
-        add a,#8
-        mov r3,a
         mov a,r2
         call digit
         clr a
         movx @r0,a
-        mov a,r3
-        add a,#8
-        mov r3,a
-        orl p1,#$10
+        orl p1,#$18
         anl p1,#$B7
         mov r0,#FLAGS
         mov a,@r0
@@ -83,13 +77,11 @@ digits: mov r2,a
         mov @r0,a
         jmp BACK
 
-; One character of the record, down from R0: Y, X, its pointer and colour, for the digit in A's
-; low 4 bits: the 8244's pointer is the character times 8 less Y / 2, in 9 bits, the ninth in the
-; colour's bit 0. R5 and R6 get the pointer's low 8 bits and the colour.
+; One character of the record, down from R0: Y, X (then R3 + 8), its pointer and colour, for the
+; digit in A's low 4 bits: the 8244's pointer is the character times 8 less Y / 2, in 9 bits, the
+; ninth in the colour's bit 0. R5 and R6 get the pointer's low 8 bits and the colour; the flags are
+; those of its subtraction, as the original leaves them.
 digit:  anl a,#$0F
-        rl a
-        rl a
-        rl a
         mov r5,a
         mov a,r4
         movx @r0,a
@@ -97,19 +89,44 @@ digit:  anl a,#$0F
         mov a,r3
         movx @r0,a
         dec r0
-        mov a,r5
+        add a,#8
+        mov r3,a
         jmp pointer
 
-; The 8244's pointer and colour of a digit (A's low 4 bits, times 8 in R5 when it comes from digit)
-; at Y = R4, down from R0: the digit times 8 less Y / 2, the ninth bit in the colour's bit 0. R5 and
-; R6 get them.
+        org $214
+; The 8244's pointer and colour of a digit (A's low 4 bits; in R5 when it comes from digit) at
+; Y = R4, down from R0, through char_ptr as the original's take its $14B. R5 and R6 get them.
 digit_pointer:
         anl a,#$0F
-        rl a
-        rl a
-        rl a
-pointer:
         mov r5,a
+pointer:
+        call char_ptr
+        mov a,r5
+        movx @r0,a
+        dec r0
+        mov a,r6
+        movx @r0,a
+        dec r0
+        ret
+
+        org $33C
+; $14B of the first bank, here, in the same time (24 cycles from its entry, 33 when something is
+; borrowed): R5 the character, R4 Y, R6 the colour; R5 and A the pointer, R6's bit 0 its ninth bit.
+char_ptr:
+        nop
+        nop
+; The same without the first 2 cycles, for $23A, which is that much quicker in the original.
+char_ptr_quick:
+        mov a,r5
+        clr c
+        rlc a
+        rlc a
+        rlc a
+        mov r5,a
+        mov a,r6
+        rr a
+        rlc a
+        mov r6,a
         mov a,r4
         clr c
         rrc a
@@ -117,18 +134,17 @@ pointer:
         inc a
         add a,r5
         mov r5,a
-        movx @r0,a
-        dec r0
-        ; The ninth bit: the digit times 8 is under $80, so the result is under 0 (borrow)
-        ; when Y / 2 is larger: then 1. Y / 2 of 0 gives no carry either, as the original's.
+        nop
+        jc .done
         mov a,r6
-        anl a,#$FE
-        jc .ninth
-        orl a,#1
-.ninth: mov r6,a
-        movx @r0,a
-        dec r0
-        ret
+        xrl a,#1
+        mov r6,a
+        nop
+        nop
+        nop
+        nop
+        nop
+.done:  ret
 
 ; ---- $1B0 (its entry in the first bank switches here): the clock: minutes in the RAM's $01 and
 ; seconds in $02, in BCD. Port 1's bits 3 and 4 up (seen: $B7 and $AF both become $BF), then:
@@ -146,6 +162,11 @@ pointer:
 ; the Ball.)
         org $1B1
         jmp clock
+; ---- $1FC (its entry in the first bank switches here): the clock's four digits through the update
+; queue as $1B0 writes them, without a tick, with port 1 as it is; then port 1 for the 8244 and bit
+; 7 of the flags in A (seen with odemu-dev taps: Catch the Ball).
+        org $1FD
+        jmp clock_show
         org $266
 clock:  orl p1,#$18
         mov r0,#FRAMES
@@ -158,25 +179,26 @@ clock:  orl p1,#$18
 .tick:  anl p1,#$AF
         mov r1,#2
         mov a,@r0
-        jb6 .up
+        jb6 clock_count_up
         mov r2,#$99
         movx a,@r1
         jz .borrow
         add a,r2
         da a
         movx @r1,a
-        jmp .show
+        jmp clock_show
 .borrow:
         dec r1
         movx a,@r1
-        jz .stop
+        jz clock_stop
         add a,r2
         da a
         movx @r1,a
         inc r1
         mov a,#$59
         movx @r1,a
-.show:  mov r0,#$7F
+clock_show:
+        mov r0,#$7F
         mov r1,#1
         mov a,#$42
         call clock_record
@@ -195,20 +217,34 @@ clock:  orl p1,#$18
         call digit_pointer
         clr a
         movx @r0,a
-        orl p1,#$10
+        orl p1,#$18
         anl p1,#$B7
         mov r0,#FLAGS
         mov a,@r0
         orl a,#$80
         mov @r0,a
         jmp BACK
-.stop:  mov a,@r0
+clock_stop:
+        ; As long as the original's (54 cycles from $1B0).
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        nop
+        mov a,@r0
         orl a,#$80
         mov @r0,a
         jmp BACK
         ; Up (bit 6 of the frame counter): one second more; 60 seconds are 00 and one minute more,
         ; and 60 minutes are 00 (BCD, so 99 goes to 00 by itself).
-.up:    mov r2,#1
+clock_count_up:
+        mov r2,#1
         movx a,@r1
         add a,r2
         da a
@@ -216,23 +252,18 @@ clock:  orl p1,#$18
         jz .minute
         xrl a,#$60
         movx @r1,a
-        jmp .show
+        jmp clock_show
 .minute:
         movx @r1,a
         dec r1
         movx a,@r1
-        call clock_up
-        jmp .show
-
-; One more in BCD for the RAM's byte at R1 (in A), 60 being 0; A is the new value.
-clock_up:
         add a,r2
         da a
         xrl a,#$60
         jz .wrap
         xrl a,#$60
 .wrap:  movx @r1,a
-        ret
+        jmp clock_show
 
 ; A record's head, down from R0: 2 bytes, for the 8244's address in A; then A is the RAM's byte at
 ; R1.
@@ -269,7 +300,7 @@ clock_frame:
         add a,#8
         movx @r1,a
         mov r0,#$46
-        mov a,#$0A * 8
+        mov a,#$0A
         call char_up
         mov r0,#$4E
         call space_up
@@ -281,25 +312,16 @@ clock_frame:
         jmp BACK
 
 space_up:
-        mov a,#$0C * 8
-; A character's pointer and colour up from R0 (the character times 8 in A, at Y = R4, the ninth
-; bit in the colour's bit 0); R5 and R6 get them, and R0 ends after them.
+        mov a,#$0C
+; A character's pointer and colour up from R0 (the character in A, at Y = R4), through char_ptr;
+; R5 and R6 get them, and R0 ends after them.
 char_up:
         mov r5,a
-        mov a,r4
-        clr c
-        rrc a
-        cpl a
-        inc a
-        add a,r5
-        mov r5,a
+        call char_ptr_quick
+        mov a,r5
         movx @r0,a
         inc r0
         mov a,r6
-        anl a,#$FE
-        jc .ninth
-        orl a,#1
-.ninth: mov r6,a
         movx @r0,a
         inc r0
         ret
@@ -309,29 +331,6 @@ char_up:
         movd p4,a
         org KEYS_FAR + 4
         ret
-
-; ---- $13D (its entry in the first bank switches here): waits for a new key. Port 1 for the 8244,
-; then each frame (the status register's V-blank bit, read with bank 0's R0, and the collision
-; register read after it, as interrupts may be off) $0B0, until it gives a key that was not held
-; before (neither FF nor bits 7 and 6). A, bank 0's R1 and R7 are its code. (Seen with odemu-dev
-; notes --only 13D --returns --keys, and taps: Computer Programmer, with interrupts off.)
-        org $13E
-        jmp new_key
-        org $380
-new_key:
-        orl p1,#$10
-        anl p1,#$B7
-.frame: sel rb0
-        mov r0,#VDC_STATUS
-.wait:  movx a,@r0
-        jb3 .vblank
-        jmp .wait
-.vblank:
-        mov r0,#VDC_COLLIDE
-        movx a,@r0
-        call KEYS_FAR
-        jb7 .frame
-        jmp BACK
 
 ; ---- $08B (its entry in the first bank switches here; $089 sets R0 = $7F first): the update queue
 ; written now, from R0 down: display off, port 1 to copy mode ($FF, then $E7), each record (count,
