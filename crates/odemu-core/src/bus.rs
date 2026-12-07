@@ -172,8 +172,8 @@ impl Bus {
     }
 
     /// The pins of port 2's upper half with the keyboard scanner on: bit 4 low when a key of the
-    /// row in bits 0 to 2 is held, and bits 5 to 7 its column (guess: the column as it is, the
-    /// lowest held).
+    /// row in bits 0 to 2 is held, and bits 5 to 7 its column inverted (`7 - col`, matching the
+    /// 74LS148 active-low priority encoder and measured in O2EM).
     fn keyboard(&self) -> u8 {
         let row = usize::from(self.p2 & 7);
         if self.p1 & p1::KEYBOARD != 0 || row >= 6 {
@@ -184,21 +184,27 @@ impl Bus {
             return 0xFF;
         }
         let column = held.trailing_zeros() as u8;
-        0x0F | (column << 5)
+        0x0F | ((7 - column) << 5)
     }
 }
 
 impl Bus {
     fn read_external_now(&mut self, address: u8, at: u64) -> u8 {
         self.catch_up(at);
-        if self.p1 & (p1::COPY | p1::VDC | p1::RAM) == p1::COPY {
-            return self.ram[usize::from(address & 0x7F)];
+        let copy = self.p1 & p1::COPY != 0;
+        let (vdc, ram) = self.targets();
+        // Copy mode (P1.6 high) disables reads from the 8244 so a loop can read RAM or XROM
+        // and write directly to the 8244 (used by Frogger with RAM and 4 in 1 Row with XROM).
+        if vdc && !copy {
+            return self.vdc.read(address);
         }
-        match self.targets() {
-            (true, _) => self.vdc.read(address),
-            (false, true) => self.ram[usize::from(address & 0x7F)],
-            (false, false) => 0xFF,
+        if ram {
+            return if address < 0x80 { self.ram[usize::from(address)] } else { 0 };
         }
+        if self.cartridge.is_xrom() && self.p1 & 1 == 0 {
+            return self.cartridge.read_xrom(address, self.p2);
+        }
+        0xFF
     }
 
     fn write_external_now(&mut self, address: u8, value: u8, at: u64) {
@@ -333,7 +339,7 @@ impl forge_mcs48::Bus for Bus {
 
     fn int(&mut self, at: u64) -> bool {
         self.catch_up(at);
-        self.vdc.int()
+        self.vdc.take_int()
     }
 }
 
@@ -350,5 +356,56 @@ impl Stateful for Bus {
             }
         });
         self.vdc.state(io);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use forge_mcs48::Bus as _;
+
+    use super::*;
+    use crate::Video;
+
+    fn make_bus(rom: &[u8]) -> Bus {
+        let cart = Cartridge::load(rom).unwrap();
+        Bus::new(Box::new(*crate::BIOS), cart, Vdc::new(Video::Ntsc), 0)
+    }
+
+    #[test]
+    fn keyboard_encoder_returns_inverted_column_bits() {
+        let mut bus = make_bus(&[0; 2048]);
+        // Enable keyboard scanner (P1.2 low), select row 0 (P2 = 0xF0).
+        bus.output(1, 0xFB, 0);
+        bus.output(2, 0xF0, 0);
+        // Key '1' is row 0, column 1 -> 74LS148 outputs (7 - 1) = 6 in bits 5..7, bit 4 low.
+        bus.input.keys = crate::input::key("1").unwrap();
+        assert_eq!(bus.input(2, 0xF0, 0), 0xC0);
+        // Key '0' is row 0, column 0 -> (7 - 0) = 7 in bits 5..7, bit 4 low.
+        bus.input.keys = crate::input::key("0").unwrap();
+        assert_eq!(bus.input(2, 0xF0, 0), 0xE0);
+    }
+
+    #[test]
+    fn external_ram_reads_above_7f_return_zero() {
+        let mut bus = make_bus(&[0; 2048]);
+        bus.output(1, 0xAF, 0); // RAM on, VDC off
+        bus.write_external(0x05, 0x42, 0);
+        assert_eq!(bus.read_external(0x05, 0), 0x42);
+        assert_eq!(bus.read_external(0x85, 0), 0x00);
+    }
+
+    #[test]
+    fn copy_mode_reads_xrom_and_writes_vdc() {
+        let mut rom = vec![0u8; 4096];
+        rom[0x402] = 0x04;
+        rom[0x403] = 0x09;
+        rom[0x123] = 0x5E;
+        let mut bus = make_bus(&rom);
+        // P1 = $F6: COPY (bit 6) high, RAM (bit 4) high, VDC (bit 3) low, XROM (bit 0) low.
+        bus.output(1, 0xF6, 0);
+        bus.output(2, 0xF1, 0);
+        assert_eq!(bus.read_external(0x23, 0), 0x5E);
+        bus.write_external(0xA3, 0x07, 0);
+        assert_eq!(bus.vdc.read(0xA3), 0x07);
     }
 }

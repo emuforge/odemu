@@ -34,6 +34,10 @@ impl std::error::Error for Error {}
 pub struct Cartridge {
     rom: Vec<u8>,
     banks: usize,
+    /// Philips Videopac 4 KB XROM layout (3 KB linear code at `$400..$FFF` with A10 connected,
+    /// plus 1 KB external data ROM at `$000..$3FF` read via `MOVX` when P1.0 is low and neither
+    /// VDC nor RAM is selected).
+    xrom: bool,
     sha1: String,
 }
 
@@ -50,16 +54,28 @@ impl Cartridge {
         if data.len() > 4 * BANK {
             return Err(Error::TooBig(data.len()));
         }
+        // A 4 KB XROM places its entry vectors at $400 (with the standard BIOS IRQ trampoline
+        // `JMP $009` = 04 09 at $402), whereas a standard 2×2 KB banked 4 KB cartridge starts in
+        // bank 1 at offset $800.
+        let xrom = data.len() == 2 * BANK
+            && data[0x402..0x404] == [0x04, 0x09]
+            && data[0x802..0x804] != [0x04, 0x09];
         let banks = data.len().div_ceil(BANK).next_power_of_two();
         let mut rom = data.to_vec();
         rom.resize(banks * BANK, 0xFF);
-        Ok(Self { rom, banks, sha1: crate::lab::identify(data) })
+        Ok(Self { rom, banks, xrom, sha1: crate::lab::identify(data) })
     }
 
     /// Its banks of 2 KB.
     #[must_use]
     pub fn banks(&self) -> usize {
         self.banks
+    }
+
+    /// Whether this cartridge uses the 4 KB XROM layout (3 KB linear code + 1 KB external data).
+    #[must_use]
+    pub fn is_xrom(&self) -> bool {
+        self.xrom
     }
 
     /// The SHA-1 of the file's data, which names the title.
@@ -71,8 +87,47 @@ impl Cartridge {
     /// The byte that the CPU fetches at `address` ($400 and up), with port 1 as `p1`.
     #[must_use]
     pub fn read(&self, address: u16, p1: u8) -> u8 {
+        if self.xrom {
+            return self.rom[usize::from(address & 0xFFF)];
+        }
         let offset = usize::from(address & 0x3FF) | (usize::from(address >> 1) & 0x400);
         let bank = usize::from(p1 & 3) & (self.banks - 1);
         self.rom[bank * BANK + offset]
+    }
+
+    /// Reads a byte from an XROM cartridge's 1 KB external data area (`$000..$3FF`) using the
+    /// low 2 bits of port 2 as A8..A9 and `address` as A0..A7.
+    #[must_use]
+    pub fn read_xrom(&self, address: u8, p2: u8) -> u8 {
+        let index = (usize::from(p2 & 3) << 8) | usize::from(address);
+        self.rom[index]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn four_kilobyte_xrom_cartridge_is_detected_and_reads_linear_code_and_data() {
+        let mut rom = vec![0u8; 2 * BANK];
+        // XROM places the IRQ trampoline `JMP $009` (04 09) at $402, not $802.
+        rom[0x402] = 0x04;
+        rom[0x403] = 0x09;
+        // Distinct bytes in external data area ($000..$3FF) and linear code ($400..$FFF).
+        rom[0x234] = 0xAB;
+        rom[0x912] = 0xCD;
+        let cart = Cartridge::load(&rom).unwrap();
+        assert!(cart.is_xrom());
+        assert_eq!(cart.read(0x912, 0xFF), 0xCD);
+        assert_eq!(cart.read_xrom(0x34, 0xF2), 0xAB);
+
+        // A standard 4 KB banked cartridge has `04 09` at $802 (bank 1 entry) and is not XROM.
+        let mut banked = vec![0u8; 2 * BANK];
+        banked[0x402] = 0x04;
+        banked[0x403] = 0x09;
+        banked[0x802] = 0x04;
+        banked[0x803] = 0x09;
+        assert!(!Cartridge::load(&banked).unwrap().is_xrom());
     }
 }
