@@ -39,6 +39,16 @@ Found with `odemu-dev bios GAME --calls N` and `handoff`, over the library (131 
   keyboard's matrix (key 0 is $07, 1 is $06, 9 is $0E, A is $27, the space bar $0B). Ours shows
   its own prompt.
 
+## Two banks
+
+Ours has a second bank of 1 KB that the original does not have, so that its routines fit: the 8048
+of the Odyssey² has no 8243 port expander, and our core takes `MOVD P5,A` inside our BIOS to switch
+to the second bank and `MOVD P4,A` to switch back (`crates/odemu-core/src/bus.rs`). The next
+instruction comes from the bank switched to, at the next address, so an entry that games call costs
+one byte in the first bank, and the routine goes on in the second (`src/bios/bios_ext.s`). An
+interrupt always runs in the first bank, and `RETR` goes back to the bank it came from. A dump of
+the original has no second bank, and the switch does nothing with it, or for a cartridge.
+
 ## The routines
 
 | Address | Games | What it does, as found |
@@ -52,6 +62,7 @@ Found with `odemu-dev bios GAME --calls N` and `handoff`, over the library (131 
 | $0F1 | 24 | Clears the 8244's objects ($00-$7F) and turns the display on ($A0 = $28), interrupts on, bank 1 |
 | $15D | 3 | The next random number: bank 1's R5 and R6 change, A is R6 |
 | $1B0 | 10 | Prints into the update queue (below): Football gives it R0 = $3E, R1 = $51, R3 = X, R4 = Y, R5, R6, and gets records for 4 characters at $70-$7F; sets bit 7 of the flags, port 1 for the 8244, A = the flags. Not understood yet |
+| $3B1 | 15 | In the second bank. R2 and R3's low 4 bits are y and x (F is -1): R0 = y × 16 + x. When (x, y) is one of 7 steps, R1 is its number and A is 0: (+1, +1) 7, (+1, 0) 6, (+1, −1) 5, (0, −1) 4, (−1, −1) 3, (−1, 0) 2, (−1, +1) 1, tried from 7 down, 10 cycles each as the original; otherwise R1 = 0 and A = R0 xor $1F. Carry clear. Every value matches (`odemu-dev notes --only 3B1 --vary R2 --set R3=... --regs`); ours takes about 10 cycles more |
 | $3EA | 42 | Puts a character: R0 its slot in the 8244, R3 X, R4 Y, R5 its number, R6 its colour (bits 1 to 3). The 8244's pointer is number × 8 − Y/2, in 9 bits (the 8244's rule, `vdc.md`); at a quad's first character, Y and X go to all four. Then R0 is the next slot |
 
 ### Sound

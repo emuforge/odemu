@@ -30,6 +30,8 @@ pub use vdc::{HEIGHT, Video, WIDTH};
 
 /// Our own BIOS, assembled from `src/bios/bios.s`.
 pub static BIOS: &[u8; 1024] = include_bytes!(concat!(env!("OUT_DIR"), "/bios.bin"));
+/// Its second bank, from `src/bios/bios_ext.s`, which `MOVD P5,A` inside it switches to.
+pub static BIOS_EXTENSION: &[u8; 1024] = include_bytes!(concat!(env!("OUT_DIR"), "/bios_ext.bin"));
 
 /// The addresses of our BIOS's labels, one to a line: name and hexadecimal address.
 pub static BIOS_LABELS: &str = include_str!(concat!(env!("OUT_DIR"), "/bios.labels"));
@@ -140,7 +142,7 @@ impl Console {
 
     /// For developers: puts another BIOS in the CPU's ROM.
     pub fn set_bios(&mut self, bios: &[u8; 1024]) {
-        self.bus.bios.copy_from_slice(bios);
+        self.bus.set_bios(bios);
     }
 
     /// The picture, as colour numbers ([`palette`]), [`WIDTH`] by [`HEIGHT`].

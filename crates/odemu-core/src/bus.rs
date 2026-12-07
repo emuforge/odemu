@@ -81,6 +81,14 @@ pub struct Bus {
     /// The console's program, in the CPU's ROM: ours, or for developers a dump of their own
     /// console's.
     pub bios: Box<[u8; 1024]>,
+    /// Our BIOS's second bank (`docs/hw/bios.md`): `MOVD P5,A` inside our BIOS switches to it and
+    /// `MOVD P4,A` back, as the console has no 8243 on those pins. A dump has no second bank.
+    extension: Box<[u8; 1024]>,
+    /// Whether the BIOS is ours, with its second bank.
+    banked: bool,
+    /// The bank in use, and the one to go back to when an interrupt ends.
+    bank: u8,
+    saved_bank: u8,
     /// The cartridge.
     pub cartridge: Cartridge,
     /// The 8244.
@@ -111,8 +119,13 @@ impl Bus {
     #[must_use]
     pub fn new(bios: Box<[u8; 1024]>, cartridge: Cartridge, vdc: Vdc, ram_fill: u8) -> Self {
         let ticks = vdc.video().timing().0;
+        let banked = *bios == *crate::BIOS;
         Self {
             bios,
+            extension: Box::new(*crate::BIOS_EXTENSION),
+            banked,
+            bank: 0,
+            saved_bank: 0,
             cartridge,
             vdc,
             ram: [ram_fill; 128],
@@ -123,6 +136,16 @@ impl Bus {
             bios_reads: None,
             fetched: 0,
             accesses: None,
+        }
+    }
+
+    /// Puts another BIOS in the CPU's ROM; only ours has the second bank.
+    pub fn set_bios(&mut self, bios: &[u8; 1024]) {
+        self.bios.copy_from_slice(bios);
+        self.banked = *bios == *crate::BIOS;
+        if !self.banked {
+            self.bank = 0;
+            self.saved_bank = 0;
         }
     }
 
@@ -199,7 +222,11 @@ impl forge_mcs48::Bus for Bus {
     fn program(&mut self, address: u16, _at: u64) -> u8 {
         self.fetched = address;
         if address < 0x400 {
-            self.bios[usize::from(address)]
+            if self.bank == 1 && self.banked {
+                self.extension[usize::from(address)]
+            } else {
+                self.bios[usize::from(address)]
+            }
         } else {
             self.cartridge.read(address, self.p1)
         }
@@ -276,6 +303,25 @@ impl forge_mcs48::Bus for Bus {
         value
     }
 
+    /// `MOVD P4,A` and `MOVD P5,A` inside our BIOS choose its bank; the console has no 8243, so
+    /// nothing else is there.
+    fn expander(&mut self, port: u8, op: u8, _value: u8, _at: u64) -> u8 {
+        if self.banked && op == 1 && self.fetched < 0x400 && port < 2 {
+            self.bank = port;
+        }
+        0x0F
+    }
+
+    /// An interrupt runs in the first bank, and the bank in use comes back with `RETR`.
+    fn interrupt_state(&mut self, serving: bool, _at: u64) {
+        if serving {
+            self.saved_bank = self.bank;
+            self.bank = 0;
+        } else {
+            self.bank = self.saved_bank;
+        }
+    }
+
     fn t1(&mut self, at: u64) -> bool {
         self.catch_up(at);
         self.vdc.t1(at * self.ticks)
@@ -293,11 +339,15 @@ impl forge_mcs48::Bus for Bus {
 
 impl Stateful for Bus {
     fn state(&mut self, io: &mut StateIo) {
-        io.section(*b"BUS ", 1, |io, _| {
+        io.section(*b"BUS ", 2, |io, version| {
             io.bytes(&mut self.ram[..]);
             self.p1.state(io);
             self.p2.state(io);
             self.input.state(io);
+            if version >= 2 {
+                self.bank.state(io);
+                self.saved_bank.state(io);
+            }
         });
         self.vdc.state(io);
     }

@@ -13,25 +13,7 @@
 ; place in the tune, R5 and R6 keep the interrupted A and port 1. R2 and R7 of bank 0 are ours
 ; outside the interrupt too.
 
-; The cartridge's addresses (Dan Boris, 6.1; seen at the boundary).
-CART_RESET      equ $400
-CART_IRQ        equ $402
-CART_TIMER      equ $404
-CART_VBLANK     equ $406
-CART_START      equ $408
-CART_NOTE       equ $40A
-
-; The 8244's registers.
-VDC_CONTROL     equ $A0
-VDC_STATUS      equ $A1
-VDC_COLLIDE     equ $A2
-VDC_COLOUR      equ $A3
-VDC_SOUND       equ $A7
-VDC_SOUND_CTRL  equ $AA
-
-; The CPU's RAM that the BIOS keeps.
-FRAMES          equ $3E     ; counted up once a frame
-FLAGS           equ $3F     ; bit 6: a tune plays; bit 7: set by $134
+; The names that both banks use are in common.s, which the build puts before this file.
 
 ; Port 1 (Dan Boris, 1.1): bit 2 the keyboard, 3 the 8244, 4 the RAM (each on when low), 6 copy.
 
@@ -41,6 +23,10 @@ FLAGS           equ $3F     ; bit 6: a tune plays; bit 7: set by $134
         jmp CART_IRQ
         org 7
         jmp CART_TIMER
+
+; The way back from the second bank (common.s): after its MOVD P4,A at BACK comes RET here.
+        org BACK + 1
+        ret
 
 ; ---- $009: the interrupt's own work begins. Keeps A and port 1 in bank 0, turns the 8244 on,
 ; reads its status into A (which clears its interrupt), and goes to the cartridge's $406.
@@ -406,26 +392,6 @@ keys_end:
         sel rb1
         ret
 
-        org $15E
-pos_2:  mov a,r2
-        anl a,#$0F
-        swap a
-        mov r0,a
-        xrl a,#$F0
-        jnz pos_other
-        mov r1,#4
-        jmp pos_end
-
-        org $1A4
-        ; As long as the original takes (84 cycles from the call); R1 ends at 0.
-pos_other:
-        mov r1,#31
-.wait:  djnz r1,.wait
-        xrl a,#$EF
-pos_end:
-        add a,#0
-        ret
-
         org $107
 ; Game select's beep, the tune at $56 (seen: the cartridge starts with bank 0's R3 = 1, R4 = $56
 ; and the flags $40). Then as $1A2.
@@ -696,11 +662,9 @@ select_go:
         ret
         org $38B
         ret
-; ---- $3B1: from R2's low 4 bits n: R0 = n * 16; for n of 0 to 14, R1 = 0 and A = (n xor 1)
-; * 16 + 15, and for 15, R1 = 4 and A = 0; carry and auxiliary carry clear. Nothing else changes.
-; (Seen with odemu-dev notes --only 3B1 --vary R2 --regs: Clay Pigeon.)
+; ---- $3B1: in the second bank (bios_ext.s).
         org $3B1
-pos:    jmp pos_2
+pos:    movd p5,a
         org $3CF
         ret
         org $3DD
