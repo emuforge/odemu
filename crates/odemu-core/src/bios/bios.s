@@ -184,10 +184,21 @@ fill:   movx @r0,a
 wait_frame:
         jmp wait_frame_2
 
-; ---- $1A2: starts the tune at A: bank 0's R4 is the tune, R3 1 frame; bit 6 of the flags;
-; interrupts on. R0 (bank 0) is left at the flags, and A is them.
+; ---- $1A2: starts the tune at A: bank 0's R4 is the tune, R3 1 frame; bit 6 of the flags, with
+; bank 0's R1 at them; interrupts on; bank 1. As long as the original's (15 cycles; the original
+; leaves bank 0's R0 alone and R1 at the flags).
         org $1A2
-tune:   jmp tune_2
+tune:   sel rb0
+        mov r4,a
+        mov r3,#1
+        mov r1,#FLAGS
+        mov a,@r1
+        orl a,#$40
+        mov @r1,a
+        en i
+        nop
+        sel rb1
+        ret
 
 ; ---- $1B0: the clock, in the second bank (bios_ext.s).
         org $1B0
@@ -419,20 +430,11 @@ keys_end:
 
         org $107
 ; Game select's beep, the tune at $56 (seen: the cartridge starts with bank 0's R3 = 1, R4 = $56
-; and the flags $40). Then as $1A2.
+; and the flags $40), with $1A2.
 beep:   mov r0,#FLAGS
         mov @r0,#0
         mov a,#$56
-tune_2: sel rb0
-        mov r4,a
-        mov r3,#1
-        mov r0,#FLAGS
-        mov a,@r0
-        orl a,#$40
-        mov @r0,a
-        en i
-        sel rb1
-        ret
+        jmp tune
 
         org $23C
 wait_frame_2:
