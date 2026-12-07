@@ -671,25 +671,23 @@ put_char_2:
 
         org $2CA
 joystick_2:
+        ; In the original's order (seen with odemu-dev taps: Football Electronique): port 1 kept,
+        ; its bits 3 and 4 set, then bits 5 and 2 cleared (keyboard and joysticks on, the 8244 and
+        ; the RAM off); port 2 = $F0 + R1 (the stick, 0 or 1); the bus; then port 1 back.
         in a,p1
         mov r0,a
-        ; Port 2's bits 0 to 2 choose the stick (R1, 0 or 1).
-        anl p2,#$F8
-        mov a,r1
-        jz .stick
-        orl p2,#1
-.stick: ; Keyboard and joysticks on; the 8244 and the RAM off.
         orl p1,#$18
-        anl p1,#$FB
+        anl p1,#$DB
+        mov a,r1
+        orl a,#$F0
+        outl p2,a
+        clr a
+        mov r2,a
+        mov r3,a
         ins a,bus
         mov r1,a
-        mov a,r0
-        outl p1,a
         ; X: right adds 1, left takes 1; Y: down adds 1, up takes 1, so that both cancel (seen:
         ; up and down held together give 0).
-        mov r2,#0
-        mov r3,#0
-        mov a,r1
         jb1 .not_right
         inc r2
 .not_right:
@@ -707,6 +705,7 @@ joystick_2:
         cpl f0
 .no_button:
         mov a,r0
+        outl p1,a
         ret
 
 ; $2C8: display off, then the prompt as the original shows it: SELECT GAME in single characters
