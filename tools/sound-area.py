@@ -34,7 +34,7 @@ import sys
 
 # Our entries in page 3: their code takes these bytes, and the sounds of the places that
 # overlap them are not the same (docs/hw/bios.md).
-CODE = set(range(0x7F, 0x91)) | {0xB1, 0xB2, 0xCF, 0xDD, 0xEA, 0xEB}
+CODE = set(range(0x7F, 0x91)) | {0xB1, 0xB2, 0xCF, 0xD0, 0xDD, 0xDE, 0xEA, 0xEB}
 
 value = {}   # offset -> (bits, mask)
 why = {}     # offset -> the places that it is heard in

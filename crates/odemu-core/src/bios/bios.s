@@ -183,6 +183,55 @@ fill:   movx @r0,a
         djnz r2,fill
         ret
 
+; ---- $15D: the next random number: A added to R5; when that carries, A is the sum; otherwise
+; R6's bit 0 turns over and A is R6. The flags are the add's. 15 cycles when it does not carry, as
+; the original's. (Seen with odemu-dev notes --only 15D --regs: Invaders from Hyperspace.)
+        org $15D
+random: nop
+        nop
+        nop
+        nop
+        nop
+        add a,r5
+        mov r5,a
+        jc .sum
+        mov a,r6
+        xrl a,#1
+        mov r6,a
+.sum:   ret
+
+; ---- $3CF's body: R4 the quotient, R5 and A the remainder, R6 = -R3; the flags of adding R3
+; back to the last subtraction. 15 cycles and 4 more for each step of the quotient in the original.
+; (Seen with odemu-dev notes --only 3CF --returns --vary R2 --set R3=..: Bombardeio Submarino.)
+        org $2F2
+divide_2:
+        mov a,r3
+        cpl a
+        inc a
+        mov r6,a
+        mov r4,#$FF
+        mov a,r2
+.step:  inc r4
+        add a,r6
+        jc .step
+        add a,r3
+        mov r5,a
+        ret
+
+; ---- $3DD's body: A = R2 times R3 (the low 8 bits), R2 ending at 0, with the last add's flags;
+; when R2 or R3 is 0, A = 0 and nothing else changes. 9 cycles and 3 for each add in the original.
+; (Labyrinth Game.)
+        org $10F
+multiply_2:
+        mov a,r2
+        jz .done
+        mov a,r3
+        jz .done
+        clr a
+.add:   add a,r3
+        djnz r2,.add
+.done:  ret
+
 ; ---- $176: waits for the next frame's interrupt to have been served, with interrupts on (seen:
 ; a game that calls it with them off gets them on, and one V-blank already waiting is the frame).
 ; A and the registers stay.
@@ -235,6 +284,14 @@ bank_door:
         org $38F
 joystick:
         jmp joystick_2
+
+; ---- $3CF: R2 divided by R3, and $3DD: R2 times R3; their bodies are in the first bank's free
+; places, so that the page of sounds keeps its bytes (2 cycles more than the original's each).
+        org $3CF
+divide: jmp divide_2
+        org $3DD
+multiply:
+        jmp multiply_2
 
 ; ---- $3EA: puts a character: R0 its place in the 8244, R3 X, R4 Y, R5 its number, R6 its colour.
         org $3EA
@@ -696,8 +753,6 @@ put_pointer:
         movd p5,a
         org $145
         ret
-        org $15D
-        ret
 ; ---- $17C: in the second bank (bios_ext.s).
         org $17C
 digits: movd p5,a
@@ -712,10 +767,6 @@ clock_frame:
 ; ---- $3B1: in the second bank (bios_ext.s).
         org $3B1
 pos:    movd p5,a
-        org $3CF
-        ret
-        org $3DD
-        ret
 
 ; ---- $300-$3FF: the sounds and tunes, from tools/sound-area.py (docs/hw/bios.md). A sound is
 ; four bytes, $A7 $A8 $A9 $AA, from its place on; a tune is commands, from its place on.
@@ -909,8 +960,7 @@ pos:    movd p5,a
         db $00     ; $CC sound $CC: noise from 1000100010000000         fast, volume 12
         db $01
         db $11
-        org $3D0
-        db $00
+        org $3D1
         db $FB     ; $D1 sound $D1: tone 24 bits 111010001110110011011111 fast, volume 14
         db $37     ; $D2 sound $D2: noise from 0111010111101000         fast, volume 10
         db $17     ; $D3 sound $D3: silent
@@ -923,8 +973,7 @@ pos:    movd p5,a
         db $6B     ; $DA sound $DA: noise from 1100000110110101         fast, volume 10
         db $AD
         db $83     ; $DC sound $DC: tone 24 bits 011010010101111111000001 fast, volume  1
-        org $3DE
-        db $96
+        org $3DF
         db $E1     ; $DF sound $DF: noise from 1101111111000001         slow, volume  6
         db $83
         db $FB     ; $E1 sound $E1: tone 24 bits 101001110110100111011111 slow, volume  3
