@@ -215,6 +215,20 @@ clock:  movd p5,a
         org $2C3
 select: jmp select_2
 
+; ---- $37F, $383, $387 and $38B: the cartridge's bank (port 1's bits 1 and 0) changed, then the
+; cartridge's $408, in 4 cycles as the original's (seen with odemu-dev taps: Atlantis $B7 to $B6,
+; Killer Bees $AF to $AD and $AF to $AC, Atlantis $AE to $AF).
+        org $37F
+bank_door:
+        anl p1,#$FE
+        jmp CART_START
+        anl p1,#$FD
+        jmp CART_START
+        anl p1,#$FC
+        jmp CART_START
+        orl p1,#$03
+        jmp CART_START
+
 ; ---- $38F: reads a joystick. R1 (0 or 1) chooses it. Gives R1 its bits as read (0 when held),
 ; R2 its X (-1 left, 1 right), R3 its Y (-1 up, 1 down), F0 its button; port 1 as it was, and in
 ; A and R0.
@@ -695,14 +709,6 @@ clock_frame:
         movd p5,a
         org $2C8
         ret
-        org $37F
-        ret
-        org $383
-        ret
-        org $387
-        ret
-        org $38B
-        ret
 ; ---- $3B1: in the second bank (bios_ext.s).
         org $3B1
 pos:    movd p5,a
@@ -841,22 +847,6 @@ pos:    movd p5,a
         db $00
         db $00
         db $20
-        org $380
-        db $00
-        db $00     ; $81 sound $81: noise from 1001100100010000         fast, volume 13
-        db $08     ; $82 sound $82: tone 24 bits 101111111001100100010000 slow, volume  4
-        org $384
-        db $FD     ; $84 sound $84: noise from 0001000000100001         slow, volume  9
-        db $84     ; $85 sound $85: noise from 1001100100010000         fast, volume 12
-        db $08     ; $86 sound $86: tone 24 bits 001111111001100100010000 slow, volume  4
-        org $388
-        db $FC     ; $88 sound $88: tone 24 bits 000100000010000100111111 slow, volume  9
-        db $84     ; $89 sound $89: silent
-        db $08     ; $8A sound $8A: tone 24 bits 110000001001000100010000 slow, volume  4
-        org $38C
-        db $03
-        db $84
-        db $08     ; $8E sound $8E: tone 24 bits 000101011001000000010000 slow, volume  9
         org $391
         db $89     ; $91 sound $91: noise from 1001100100111101         slow, volume 11
         db $BC
