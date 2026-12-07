@@ -19,6 +19,11 @@ pub const WIDTH: usize = 360;
 /// The picture's height in lines, on NTSC and PAL.
 pub const HEIGHT: usize = 243;
 
+/// Audio samples emitted per scanline (~47.2 kHz NTSC, ~46.7 kHz PAL), giving sub-scanline
+/// timing for bit-banged `$AA` toggles (such as Frogger's intro) and avoiding linear-upsampling
+/// high-frequency roll-off at 48 kHz output.
+pub const SAMPLES_PER_LINE: u64 = 3;
+
 /// Where X = 0 is in the picture.
 const X0: i32 = 10;
 
@@ -58,11 +63,17 @@ impl Video {
         }
     }
 
-    /// Lines in a second, which is also the sound's rate: one sample a line.
+    /// Lines in a second.
     #[must_use]
     pub fn line_hz(self) -> f64 {
         let (cpu, line, _) = self.timing();
         self.cpu_hz() * cpu as f64 / line as f64
+    }
+
+    /// Audio sample rate in Hz ([`SAMPLES_PER_LINE`] samples per scanline).
+    #[must_use]
+    pub fn sound_hz(self) -> f64 {
+        self.line_hz() * SAMPLES_PER_LINE as f64
     }
 
     /// The active lines that have an H-blank (`T1` falls): 242 on NTSC, 243 on PAL (measured in
@@ -195,25 +206,37 @@ impl Vdc {
         self.now % self.line_ticks()
     }
 
-    /// Runs the chip to tick `to`: each line that ends on the way is drawn, and V-blank begins.
+    /// Runs the chip to tick `to`: each line that ends on the way is drawn, audio samples are
+    /// emitted at [`SAMPLES_PER_LINE`] per line, and V-blank begins.
     pub fn run_to(&mut self, to: u64) {
         let line_ticks = self.line_ticks();
         while self.now < to {
-            let line_end = (self.now / line_ticks + 1) * line_ticks;
+            let line_start = self.now - self.now % line_ticks;
+            let line_end = line_start + line_ticks;
+            let cur_slot = ((self.now - line_start) * SAMPLES_PER_LINE) / line_ticks;
+            let next_sample = line_start + ((cur_slot + 1) * line_ticks).div_ceil(SAMPLES_PER_LINE);
+            let step_to = to.min(line_end).min(next_sample);
             let vblank = self.vblank_at();
-            if self.now < vblank && vblank <= to.min(line_end) {
+            if self.now < vblank && vblank <= step_to {
                 self.vblank_flag = true;
                 self.frame_done = true;
                 self.frames += 1;
             }
-            if to < line_end {
-                self.now = to;
+            let old_slot = ((self.now - line_start) * SAMPLES_PER_LINE) / line_ticks;
+            let new_slot = ((step_to - line_start) * SAMPLES_PER_LINE) / line_ticks;
+            self.now = step_to;
+            if step_to < line_end {
                 self.draw_to(self.beam_x(self.dot()));
-                break;
+                for _ in old_slot..new_slot {
+                    self.sound.sample();
+                }
+            } else {
+                self.draw_to(WIDTH);
+                self.end_line();
+                for _ in old_slot..new_slot {
+                    self.sound.sample();
+                }
             }
-            self.now = line_end;
-            self.draw_to(WIDTH);
-            self.end_line();
         }
     }
 
@@ -249,7 +272,7 @@ impl Vdc {
 
     fn end_line(&mut self) {
         self.drawn = 0;
-        self.sound.line();
+        self.sound.tick_line();
         self.line += 1;
         if self.line == self.frame_lines() {
             self.line = 0;

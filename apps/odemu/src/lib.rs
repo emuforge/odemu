@@ -287,7 +287,7 @@ impl Console for Game {
     }
 
     fn sound_rate(&self) -> f64 {
-        self.console.settings().video.line_hz()
+        self.console.settings().video.sound_hz()
     }
 
     fn frame_rate(&self) -> f64 {

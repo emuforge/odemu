@@ -505,7 +505,7 @@ fn main() -> ExitCode {
                 console.run_frame(held(&options, frame));
                 samples.extend_from_slice(console.sound());
             }
-            let rate = options.video.line_hz().round() as u32;
+            let rate = options.video.sound_hz().round() as u32;
             write_wav(&samples, rate, Path::new(options.out.as_deref().unwrap_or("sound.wav")))
         }
         "bios" => {

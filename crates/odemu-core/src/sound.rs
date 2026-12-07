@@ -108,24 +108,34 @@ impl Sound {
         } else {
             self.shift = (self.shift >> 1) | out << 23;
         }
-        self.bit = out != 0 && self.control & bits::ON != 0;
+        self.bit = out != 0;
     }
 
-    /// One line: a bit is played after every 16 lines (4 at the faster rate), and a sample is
-    /// made.
-    pub fn line(&mut self) {
+    /// Advances the shift clock by one scanline (16 lines per bit, or 4 at the fast rate) without
+    /// pushing an audio sample.
+    pub fn tick_line(&mut self) {
         self.lines += 1;
         let period = if self.control & bits::FAST != 0 { 4 } else { 16 };
         if self.lines >= period {
             self.lines = 0;
             self.step();
         }
+    }
+
+    /// Appends one sample at the current output level.
+    pub fn sample(&mut self) {
         let level = if self.control & bits::ON != 0 && self.bit {
             i32::from(self.control & bits::VOLUME) * FULL / 15
         } else {
             0
         };
         self.samples.push(level as i16);
+    }
+
+    /// One line: advances the shift clock and pushes one sample (used by measurement tools).
+    pub fn line(&mut self) {
+        self.tick_line();
+        self.sample();
     }
 }
 
@@ -137,5 +147,32 @@ impl Stateful for Sound {
         self.played.state(io);
         self.service.state(io);
         self.bit.state(io);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn re_enabling_sound_outputs_live_shift_bit_immediately() {
+        let mut sound = Sound::default();
+        // Fill shift register with 1s (as Frogger does when bit-banging $AA bit 7).
+        sound.write(0xA7, 0xFF);
+        sound.write(0xA8, 0xFF);
+        sound.write(0xA9, 0xFF);
+        // Keep sound OFF across a full 16-line shift period so step() runs while OFF.
+        sound.write(0xAA, 0x0F);
+        for _ in 0..20 {
+            sound.tick_line();
+        }
+        // Turning sound ON must output immediately without waiting up to 15 lines for next step().
+        sound.write(0xAA, bits::ON | 0x0F);
+        sound.sample();
+        assert_eq!(sound.samples.last().copied(), Some(FULL as i16));
+        // Turning sound OFF must silence immediately.
+        sound.write(0xAA, 0x0F);
+        sound.sample();
+        assert_eq!(sound.samples.last().copied(), Some(0));
     }
 }

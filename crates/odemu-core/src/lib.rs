@@ -158,7 +158,7 @@ impl Console {
         self.picture().iter().flat_map(|&c| palette::RGB[usize::from(c & 15)]).collect()
     }
 
-    /// The sound of the last frame: one sample a line, at [`Video::line_hz`].
+    /// The sound of the last frame, at [`Video::sound_hz`].
     #[must_use]
     pub fn sound(&self) -> &[i16] {
         &self.bus.vdc.sound.samples
@@ -239,6 +239,7 @@ mod tests {
         let frame = console.cpu.cycles() - first;
         // 263 lines × 455 ticks / 20 ticks per CPU cycle = 5983.25 cycles.
         assert!((5982..=5985).contains(&frame), "{frame}");
-        assert!((console.sound().len() as i64 - 263).abs() <= 1);
+        let expected_samples = (263 * vdc::SAMPLES_PER_LINE) as i64;
+        assert!((console.sound().len() as i64 - expected_samples).abs() <= 3);
     }
 }
