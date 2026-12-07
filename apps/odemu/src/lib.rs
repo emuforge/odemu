@@ -185,6 +185,8 @@ struct Game {
     data: Vec<u8>,
     /// RGBA for each colour number.
     colours: [[u8; 4]; 16],
+    /// The last frame's sound as interleaved stereo (left and right in turn), as forge-app asks.
+    sound: Vec<i16>,
 }
 
 impl Game {
@@ -208,7 +210,7 @@ impl Game {
         let settings = Settings { video, ..Settings::default() };
         let console = O2::with_bios(cartridge, Box::new(*odemu_core::BIOS), &settings);
         let colours = palette::RGB.map(|[r, g, b]| [r, g, b, 0xFF]);
-        Ok(Self { console, keys: 0, data: game.to_vec(), colours })
+        Ok(Self { console, keys: 0, data: game.to_vec(), colours, sound: Vec::new() })
     }
 
     /// What a player's buttons hold: the stick, and keys.
@@ -255,6 +257,8 @@ impl Console for Game {
         let second = if two == 0 { one } else { two };
         let held = Held { joysticks: [one, second], keys: self.keys | one_keys | two_keys };
         self.console.run_frame(held);
+        self.sound.clear();
+        self.sound.extend(self.console.sound().iter().flat_map(|&sample| [sample; 2]));
         Ok(())
     }
 
@@ -279,7 +283,7 @@ impl Console for Game {
     }
 
     fn sound(&self) -> &[i16] {
-        self.console.sound()
+        &self.sound
     }
 
     fn sound_rate(&self) -> f64 {
@@ -430,5 +434,29 @@ mod tests {
                 .video,
             Video::Pal
         );
+    }
+
+    #[test]
+    fn sound_is_interleaved_stereo_matching_sound_and_frame_rates() {
+        use forge_app::standalone::{Console as _, Input, PLAYERS};
+
+        let rom = [0x04, 0x00].repeat(1024);
+        for setting in [1, 2] {
+            let mut game = Game::load(&rom, &Start::for_tests(&[setting]), None).unwrap();
+            let idle = [Input::default(); PLAYERS];
+            game.step(&idle).unwrap();
+            game.step(&idle).unwrap();
+            let stereo = game.sound();
+            assert_eq!(stereo.len(), 2 * game.console.sound().len());
+            for pair in stereo.as_chunks::<2>().0 {
+                assert_eq!(pair[0], pair[1]);
+            }
+            let expected_frames = (game.sound_rate() / game.frame_rate()).round() as i64;
+            let got_frames = (stereo.len() / 2) as i64;
+            assert!(
+                (got_frames - expected_frames).abs() <= 1,
+                "setting {setting}: got {got_frames} stereo frames, expected ~{expected_frames}"
+            );
+        }
     }
 }
