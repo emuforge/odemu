@@ -34,6 +34,8 @@ usage: odemu-dev COMMAND GAME [options]
            8244. Values that could be the BIOS's own bytes are never shown. --calls N prints the
            first N calls that differed (--only ADDR: of that address), and --watch MEMORY:ADDR
            (iram, xram, vdc) the 8 bytes there before each, and after it on each side
+  vblanks  the state where each frame's V-blank begins, for frames --at (or all to --frames): the
+           CPU, its RAM, the RAM and the 8244's registers, as a reference's debugger dumps them
   handoff  the state when the cartridge first runs after power on: the CPU, its RAM, the RAM
            and the 8244's registers; with --only ADDR, when the CPU first reaches ADDR (from frame
            --from on)
@@ -86,6 +88,28 @@ struct Options {
     keys: Vec<String>,
     regs: bool,
     returns: bool,
+}
+
+/// One state for `vblanks`: a heading, then the CPU, its RAM, the RAM and the 8244's registers.
+fn print_state(console: &odemu_core::Console, heading: &str) {
+    let cpu = &console.cpu;
+    println!(
+        "{heading} PC={:03X} A={:02X} PSW={:02X} P1={:02X} P2={:02X}",
+        cpu.pc,
+        cpu.a,
+        cpu.read_psw(),
+        cpu.p1,
+        cpu.p2
+    );
+    let dump = |name: &str, bytes: &[u8]| {
+        for (i, row) in bytes.chunks(16).enumerate() {
+            let b: Vec<String> = row.iter().map(|b| format!("{b:02x}")).collect();
+            println!("{name} {:02x}:{}", i * 16, b.join(","));
+        }
+    };
+    dump("intram", &cpu.ram[..64]);
+    dump("extram", &console.bus.ram);
+    dump("video", &console.bus.vdc.regs);
 }
 
 fn parse_holds(text: &str) -> Result<Vec<(usize, usize, Input)>, String> {
@@ -623,6 +647,45 @@ fn main() -> ExitCode {
             };
             let report = forge_firmware::compare(&mut machine, &input, &firmware_options);
             print!("{}", report.text());
+            Ok(())
+        }
+        "vblanks" => {
+            // The state where each frame's V-blank begins (frames --at, or every one to --frames),
+            // or with --only ADDR each time the CPU arrives at ADDR (arrivals --at): the CPU, its
+            // RAM, the RAM and the 8244's registers, in the layout of a reference emulator's
+            // debugger dumps, to compare line by line.
+            let line = console.settings().video.timing().1;
+            let mut arrival = 0usize;
+            let mut last_pc = console.cpu.pc;
+            for frame in 1..=options.frames {
+                let start = console.cpu.cycles();
+                let until = console.begin_frame(held(&options, frame));
+                while console.cpu.cycles() < until {
+                    console.step();
+                    if let Some(at) = options.only {
+                        let pc = console.cpu.pc;
+                        if u32::from(pc) == at && pc != last_pc {
+                            arrival += 1;
+                            if options.at.is_empty() || options.at.contains(&arrival) {
+                                let cycle = console.cpu.cycles() - start;
+                                print_state(
+                                    &console,
+                                    &format!(
+                                        "arrival {arrival} frame {frame} cycle {cycle} line {:.2}",
+                                        (cycle * console.bus.ticks()) as f64 / line as f64
+                                    ),
+                                );
+                            }
+                        }
+                        last_pc = pc;
+                    }
+                }
+                console.end_frame();
+                if options.only.is_none() && (options.at.is_empty() || options.at.contains(&frame))
+                {
+                    print_state(&console, &format!("frame {frame}"));
+                }
+            }
             Ok(())
         }
         "handoff" => {
