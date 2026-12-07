@@ -18,6 +18,118 @@
 ; bit 7 of the flags (as $0EC and $134). Gives back A and $3F as the flags, R0 = $3F, R2 = A, R3 +
 ; 16, R5 and R6 the second character's pointer and colour. (Seen with odemu-dev notes --only 17C
 ; --vary A --regs and taps: Armored Encounter, Dynasty.)
+        org $03B
+        jmp tick_irq_ext
+        org $03D
+        movd p4,a
+
+        org $040
+        movd p4,a
+
+        org $140
+        jmp select_go_ext
+
+        org $182
+        jmp digits_at_r0
+        org $186
+        jmp select_text_ext
+        org $188
+        movd p4,a
+
+
+        org $042
+select_text_ext:
+        mov r0,#$10
+        mov r3,#$28
+        mov r4,#$70
+        mov r6,#$04
+        mov r1,#0
+.loop:  mov a,r1
+        add a,#low(prompt_ext)
+        movp a,@a
+        mov r5,a
+        ; Put single character at R0 (Y=R4, X=R3, char=R5, col=R6), X += 8, R0 += 4.
+        mov a,r4
+        movx @r0,a
+        inc r0
+        mov a,r3
+        movx @r0,a
+        inc r0
+        add a,#8
+        mov r3,a
+        call char_ptr_quick
+        mov a,r5
+        movx @r0,a
+        inc r0
+        mov a,r6
+        movx @r0,a
+        inc r0
+        inc r6
+        inc r6
+        inc r1
+        mov a,r1
+        xrl a,#11
+        jnz .loop
+        ; Match the original's $2C8 -> $176 timing (3197 on Catch the Ball, 3186 on Chess; R2 ends 0).
+        mov r2,#37
+.pad:   djnz r2,.pad
+        jmp $188
+
+        org $080
+prompt_ext:
+        db $19, $12, $0E, $12, $23, $14, $0C, $1C, $20, $26, $12
+
+        org $090
+tick_irq_ext:
+        mov r1,#FLAGS
+        mov a,@r1
+        jb6 .play
+        jmp BACK_IRQ
+.play:  djnz r3,.done
+        cpl a
+        jmp $03D
+.done:  jmp BACK_IRQ
+
+        org $109
+select_go_ext:
+        ; Game select's beep (tune $56), display off, clear chars ($10-$3F to $F8), display on,
+        ; then return via $040 -> bios.s $041 (mov a,r1; jmp CART_START).
+        mov r0,#FLAGS
+        mov @r0,#$40
+        sel rb0
+        mov r3,#1
+        mov r4,#$56
+        sel rb1
+        ; Delay matching the original's handoff cycle to $408 (590768 on Catch the Ball).
+        mov r0,#7
+.wait:  djnz r0,.wait
+        ; Display off.
+        sel rb0
+        nop
+        mov r0,#VDC_CONTROL
+        movx a,@r0
+        anl a,#$D7
+        movx @r0,a
+        nop
+        sel rb1
+        ; Clear chars $10..$3F to $F8.
+        mov r0,#$10
+        mov a,#$F8
+        mov r2,#48
+.clear: movx @r0,a
+        inc r0
+        djnz r2,.clear
+        ; Display on.
+        sel rb0
+        en i
+        mov r0,#VDC_CONTROL
+        movx a,@r0
+        orl a,#$28
+        movx @r0,a
+        nop
+        sel rb1
+        jmp $040
+
         org $17D
         jmp digits
         org $1C0
@@ -25,6 +137,7 @@ digits: mov r2,a
         orl p1,#$18
         anl p1,#$AF
         mov r0,#$7F
+digits_at_r0:
         mov a,#8
         movx @r0,a
         dec r0
@@ -301,51 +414,6 @@ char_up:
         inc r0
         ret
 
-; The way to $0B0 in the first bank (common.s): call KEYS_FAR.
-        org KEYS_FAR
-        movd p4,a
-        org KEYS_FAR + 4
-        ret
-
-; ---- $08B (its entry in the first bank switches here; $089 sets R0 = $7F first): the update queue
-; written now, from R0 down: display off, port 1 to copy mode ($FF, then $E7), each record (count,
-; the 8244's address, the data, last first) until a count of 0, at which R0 stays; then as $098.
-; $098: port 1 for the 8244 ($FF, then $B7) and the display on, with R1 = $A0. (Seen with
-; odemu-dev taps: Billard Electrique, Baseball, Demon Attack.)
-        org $08C
-        jmp flush_now
-        org $099
-        jmp show
-        org $3C0
-flush_now:
-        mov r1,#VDC_CONTROL
-        movx a,@r1
-        anl a,#$D7
-        movx @r1,a
-        orl p1,#$58
-        anl p1,#$E7
-.record:
-        movx a,@r0
-        jz show
-        mov r2,a
-        dec r0
-        movx a,@r0
-        mov r1,a
-        dec r0
-.byte:  movx a,@r0
-        movx @r1,a
-        inc r1
-        dec r0
-        djnz r2,.byte
-        jmp .record
-show:   orl p1,#$58
-        anl p1,#$B7
-        mov r1,#VDC_CONTROL
-        movx a,@r1
-        orl a,#$28
-        movx @r1,a
-        jmp BACK
-
 ; The way to $14B in the first bank (common.s): call CHARPTR_FAR.
         org CHARPTR_FAR
         movd p4,a
@@ -360,6 +428,8 @@ show:   orl p1,#$58
 ; (Clay Pigeon.)
         org $198
         jmp queue_char
+        org $22C
+        jmp char_push_two
         org $22F
         jmp push_two
         org $264
@@ -408,6 +478,10 @@ queue_char:
         movx @r0,a
         dec r0
         jmp BACK
+char_push_two:
+        mov r5,a
+        call char_ptr_quick
+        mov a,r5
 push_two:
         movx @r0,a
         dec r0
@@ -469,6 +543,7 @@ vdc:    orl p1,#$18
         anl a,#$D7
         movx @r0,a
         sel rb1
+        en i
         clr a
         mov r0,#$FF
         mov r1,#$80
@@ -485,5 +560,4 @@ vdc:    orl p1,#$18
         orl a,#$28
         movx @r0,a
         sel rb1
-        en i
         jmp BACK
