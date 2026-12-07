@@ -19,5 +19,5 @@ default = ["activity"]
 activity = []
 
 [dependencies]
-forge-app = { path = "../../../forge/crates/forge-app" }
+forge-app.workspace = true
 odemu-core = { path = "../../crates/odemu-core" }

@@ -20,9 +20,9 @@ firmware = ["dep:forge-firmware"]
 
 [dependencies]
 # For reading a game from a file or a .zip.
-forge-app = { path = "../../../forge/crates/forge-app" }
+forge-app.workspace = true
 odemu-core = { path = "../../crates/odemu-core" }
 forge-mcs48.workspace = true
 forge-state.workspace = true
 # Only with the `firmware` feature.
-forge-firmware = { path = "../../../forge/crates/forge-firmware", optional = true }
+forge-firmware = { workspace = true, optional = true }
