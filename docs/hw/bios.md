@@ -43,6 +43,7 @@ Found with `odemu-dev bios GAME --calls N` and `handoff`, over the library (131 
 
 | Address | Games | What it does, as found |
 |---|---|---|
+| $0B0 | 42 | Reads the keyboard: rows 0 to 5 through port 2 (F0 + row) with the keyboard on and the RAM off; with a key, 48 reads more, bank 0's R1 its code (row × 8 + 7 − column), R0 its column's bits and row, A and R7 the code, with bits 7 and 6 when R7 had the same code (still held); with none A and R7 are FF and R0 F6. R2 = 0, R6 the port 1 it gets back. Every key matches the original (`odemu-dev notes --only 0B0 --keys ...`) |
 | $0E7 | 110 | Port 1 for the 8244: bit 3 low, bit 4 high, bit 6 low; the others kept |
 | $0EC | 104 | Port 1 for the RAM: bit 3 high, bits 4 and 6 low |
 | $11C | 85 | Display off: R0 = $A0, A = $A0 with bits 5 and 3 cleared, written back |

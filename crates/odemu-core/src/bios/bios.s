@@ -93,6 +93,21 @@ note_a: mov r2,a
         org $04B
 play:   jmp play_2
 
+; ---- $0B0: reads the keyboard. Rows 0 to 5 through port 2 (F0 + the row), with the keyboard on
+; and the RAM off; port 2's bit 4 is low when a key of the row is held, and bits 5 to 7 are its
+; column. With a key, port 2 is read 48 times more, and bank 0's R1 is its code (row * 8 + 7 -
+; column), R0 its column's bits and its row, and A and R7 the code, with bits 7 and 6 set when R7
+; already had the same code (still held). With none, A and R7 are FF and R0 is F6. R2 is 0, R6
+; port 1 as it was, which it gets back; port 2 stays at the last row read. Bank 1 at the end.
+; (Seen with odemu-dev notes --only 0B0 --keys, and taps: docs/hw/bios.md.)
+        org $0B0
+keys:   sel rb0
+        in a,p1
+        mov r6,a
+        orl p1,#$10
+        anl p1,#$FB
+        jmp keys_scan
+
 ; ---- $0E7: port 1 for the 8244.
         org $0E7
 vdc_on: orl p1,#$10
@@ -302,15 +317,16 @@ sound_2:
         mov r0,#VDC_SOUND_CTRL
         clr a
         movx @r0,a
-        mov r0,#VDC_SOUND
-.byte:  mov a,r2
+        ; R0 ends at $AA, R1 at 0 and R2 with what $AA got (seen after the original's notes).
+        mov r0,#VDC_SOUND - 1
+        mov r1,#4
+.byte:  inc r0
+        mov a,r2
         movp3 a,@a
         movx @r0,a
         inc r2
-        inc r0
-        mov a,r0
-        xrl a,#VDC_SOUND_CTRL + 1
-        jnz .byte
+        djnz r1,.byte
+        mov r2,a
         jmp irq_end
 
         org $020
@@ -323,6 +339,59 @@ tick_2: mov r1,#FLAGS
         cpl a
         jmp CART_NOTE
 .wait:  ret
+
+        org $2AE
+keys_scan:
+        mov r0,#$F0
+.row:   mov a,r0
+        outl p2,a
+        in a,p2
+        jb4 .next
+        jmp keys_found
+.next:  inc r0
+        mov a,r0
+        xrl a,#$F6
+        jnz .row
+        jmp keys_none
+
+        org $14D
+keys_found:
+        mov r2,#48
+.again: in a,p2
+        djnz r2,.again
+        anl a,#$E7
+        mov r0,a
+        ; The code: the row times 8, and 7 less the column.
+        swap a
+        rr a
+        xrl a,#7
+        mov r1,a
+        jmp keys_mark
+
+        org $221
+        ; Bits 7 and 6 when R7 had the same code: A is 0 there, and C0 after; a new key leaves
+        ; bits of the difference below them, which the AND clears.
+keys_mark:
+        mov a,r7
+        xrl a,r1
+        anl a,#$3F
+        jnz .new
+        mov a,#$C0
+.new:   anl a,#$C0
+        orl a,r1
+        jmp keys_end
+
+        org $22F
+keys_none:
+        mov a,#$FF
+        mov r2,#0
+keys_end:
+        mov r7,a
+        mov a,r6
+        outl p1,a
+        mov a,r7
+        sel rb1
+        ret
 
         org $107
 ; Game select's end: the key in bank 0's R7 too, and its beep, the tune at $56 (seen: the
@@ -563,8 +632,6 @@ select_go:
         org $08B
         ret
         org $098
-        ret
-        org $0B0
         ret
         org $0BA
         ret

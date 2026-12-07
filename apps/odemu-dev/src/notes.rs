@@ -34,6 +34,11 @@ pub struct Note {
     pub wrote: String,
     /// Machine cycles until it was back in the cartridge or out of its interrupt, or None.
     pub cycles: Option<u64>,
+    /// A, PSW, bank 0's R0 to R7 and port 2 after it.
+    pub a: u8,
+    pub psw: u8,
+    pub bank0: [u8; 8],
+    pub p2: u8,
 }
 
 /// Listens to `console`'s 8244 from now on: what it plays, and the registers that make it.
@@ -100,9 +105,17 @@ fn listen(console: &Console) -> (String, [u8; 4]) {
 }
 
 /// Runs the routine at the CPU's place with A (or `register` of the bank in use) = `value`,
-/// from `start`.
-pub fn note(start: &Console, value: u8, register: Option<u8>) -> Note {
+/// and `input` held, from `start`.
+pub fn note(
+    start: &Console,
+    value: Option<u8>,
+    register: Option<u8>,
+    input: Option<odemu_core::Input>,
+) -> Note {
     let mut console = start.clone();
+    if let Some(input) = input {
+        console.bus.input = input;
+    }
     // The 8244 runs behind the CPU until something reads or writes it: bring it up to now
     // (a read of the 8244's colour register, which changes nothing).
     let now = console.cpu.cycles();
@@ -116,12 +129,14 @@ pub fn note(start: &Console, value: u8, register: Option<u8>) -> Note {
     // The call takes less than 4 lines: started at the beginning of a bit, the register does not
     // move while it is written, and the first bit heard afterwards is its bit 0.
     console.bus.vdc.sound.restart_bit();
-    match register {
-        Some(r) => {
-            let at = console.cpu.register_address(r);
-            console.cpu.ram[at] = value;
+    if let Some(value) = value {
+        match register {
+            Some(r) => {
+                let at = console.cpu.register_address(r);
+                console.cpu.ram[at] = value;
+            }
+            None => console.cpu.a = value,
         }
-        None => console.cpu.a = value,
     }
     console.bus.accesses = Some(Vec::new());
     let from = console.cpu.cycles();
@@ -142,10 +157,11 @@ pub fn note(start: &Console, value: u8, register: Option<u8>) -> Note {
         .unwrap_or_default()
         .iter()
         .filter(|a| {
-            a.1 && (0xA7..=0xAA).contains(&a.2)
-                && !matches!(odemu_core::bus::target_name(a.4), "ram" | "none")
+            a.kind == odemu_core::bus::AccessKind::Write
+                && (0xA7..=0xAA).contains(&a.address)
+                && !matches!(odemu_core::bus::target_name(a.p1), "ram" | "none")
         })
-        .map(|a| match a.2 {
+        .map(|a| match a.address {
             0xA7 => '7',
             0xA8 => '8',
             0xA9 => '9',
@@ -161,5 +177,9 @@ pub fn note(start: &Console, value: u8, register: Option<u8>) -> Note {
         flags: console.cpu.ram[0x3F],
         wrote,
         cycles,
+        a: console.cpu.a,
+        psw: console.cpu.read_psw(),
+        bank0: console.cpu.ram[..8].try_into().unwrap_or_default(),
+        p2: console.cpu.p2,
     }
 }

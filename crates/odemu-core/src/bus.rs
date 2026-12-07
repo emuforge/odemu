@@ -30,9 +30,36 @@ pub mod p1 {
     pub const COPY: u8 = 0x40;
 }
 
-/// A `MOVX` for developers' logs: the tick, whether it wrote, the address, the value, and port 1
-/// then.
-pub type Access = (u64, bool, u8, u8, u8);
+/// What the CPU did with the outside, for developers' logs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessKind {
+    /// A `MOVX` read.
+    Read,
+    /// A `MOVX` write.
+    Write,
+    /// A read of port 1 or 2.
+    PortIn(u8),
+    /// A write of port 1 or 2.
+    PortOut(u8),
+    /// A read of the bus (`INS A,BUS`): the joysticks.
+    Bus,
+}
+
+/// One access for developers' logs: when (the tick), what, the address (for a `MOVX`), the value,
+/// and port 1 then.
+#[derive(Clone, Copy, Debug)]
+pub struct Access {
+    /// The 8244's tick.
+    pub tick: u64,
+    /// What it was.
+    pub kind: AccessKind,
+    /// The address of a `MOVX`, else 0.
+    pub address: u8,
+    /// The value read or written.
+    pub value: u8,
+    /// Port 1 at the time.
+    pub p1: u8,
+}
 
 /// Where a MOVX goes with this port 1, for logs: `vdc`, `ram`, `both`, `copy` or `none`.
 #[must_use]
@@ -103,6 +130,13 @@ impl Bus {
     #[must_use]
     pub fn ticks(&self) -> u64 {
         self.ticks
+    }
+
+    fn log(&mut self, at: u64, kind: AccessKind, value: u8) {
+        let p1 = self.p1;
+        if let Some(log) = self.accesses.as_mut() {
+            log.push(Access { tick: at * self.ticks, kind, address: 0, value, p1 });
+        }
     }
 
     fn catch_up(&mut self, at: u64) {
@@ -186,23 +220,38 @@ impl forge_mcs48::Bus for Bus {
     fn read_external(&mut self, address: u8, at: u64) -> u8 {
         let value = self.read_external_now(address, at);
         if let Some(log) = self.accesses.as_mut() {
-            log.push((at * self.ticks, false, address, value, self.p1));
+            log.push(Access {
+                tick: at * self.ticks,
+                kind: AccessKind::Read,
+                address,
+                value,
+                p1: self.p1,
+            });
         }
         value
     }
 
     fn write_external(&mut self, address: u8, value: u8, at: u64) {
         if let Some(log) = self.accesses.as_mut() {
-            log.push((at * self.ticks, true, address, value, self.p1));
+            log.push(Access {
+                tick: at * self.ticks,
+                kind: AccessKind::Write,
+                address,
+                value,
+                p1: self.p1,
+            });
         }
         self.write_external_now(address, value, at);
     }
 
-    fn input(&mut self, port: u8, latch: u8, _at: u64) -> u8 {
-        if port == 2 { latch & self.keyboard() } else { latch }
+    fn input(&mut self, port: u8, latch: u8, at: u64) -> u8 {
+        let value = if port == 2 { latch & self.keyboard() } else { latch };
+        self.log(at, AccessKind::PortIn(port), value);
+        value
     }
 
     fn output(&mut self, port: u8, value: u8, at: u64) {
+        self.log(at, AccessKind::PortOut(port), value);
         self.catch_up(at);
         if port == 1 {
             self.p1 = value;
@@ -215,13 +264,16 @@ impl forge_mcs48::Bus for Bus {
     /// port 2's bits 0 to 2 are 0, stick 1 when they are 1 (Dan Boris, 1.2), low when held.
     fn bus_input(&mut self, at: u64) -> u8 {
         self.catch_up(at);
-        if self.p1 & (p1::KEYBOARD | p1::VDC | p1::RAM) != p1::VDC | p1::RAM {
-            return 0xFF;
-        }
-        match self.p2 & 7 {
-            s @ 0..=1 => !self.input.joysticks[usize::from(s)],
-            _ => 0xFF,
-        }
+        let value = if self.p1 & (p1::KEYBOARD | p1::VDC | p1::RAM) != p1::VDC | p1::RAM {
+            0xFF
+        } else {
+            match self.p2 & 7 {
+                s @ 0..=1 => !self.input.joysticks[usize::from(s)],
+                _ => 0xFF,
+            }
+        };
+        self.log(at, AccessKind::Bus, value);
+        value
     }
 
     fn t1(&mut self, at: u64) -> bool {

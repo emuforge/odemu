@@ -26,7 +26,8 @@ usage: odemu-dev COMMAND GAME [options]
            it reads as data (MOVP3). --calls N prints the first N in the order that they came
   taps     each MOVX of the frames from --from (default: only the last): what, the time since the frame before ended, in lines,
            the cartridge's instruction (one in the BIOS is shown only as bios), and where it went
-           by port 1: vdc, ram, both, copy, or none
+           by port 1: vdc, ram, both, copy, or none; and each read and write of ports 1 and 2 and
+           the bus (IN, OUT)
   compare  only in a build with the `firmware` feature, and with --firmware: runs the game with
            the dump's BIOS, and at each call from the game runs the same call with ours from the
            same state, and says where they differ: registers, return, the CPU's RAM, the RAM, the
@@ -37,11 +38,13 @@ usage: odemu-dev COMMAND GAME [options]
            and the 8244's registers; with --only ADDR, when the CPU first reaches ADDR
   notes    the BIOS's note routine (--only, default $04B) with each A in --values (hexadecimal, with
            commas: only values that games are seen to pass), from the first time the game jumps or
-           calls there: what the 8244 then plays, listened to a bit at a time (silent, noise, or a
+           calls there (from frame --from on): what the 8244 then plays, listened to a bit at a time (silent, noise, or a
            tone and its shape), its rate and volume, the registers that make it in our 8244, and
            R3, R4 (bank 0) and the flags at $3F after the call. With --firmware the dump's routine,
            without it ours. --vary R0 to R7 puts the value in that register of the bank in use
-           instead of A, and --set R1=25 (again for more) sets a register, or 3F=01 the CPU's RAM, for every value
+           instead of A, and --set R1=25 (again for more) sets a register, or 3F=01 the CPU's RAM, for every value.
+           --keys 0,1,space,...,none holds each key through the call instead, and shows A, the PSW and
+           bank 0's registers that it gives back
   regs     the 8244's registers after the frames, as hexadecimal
   charset  `odemu-dev charset FILE`: writes our character set as the 8244's 512 bytes, for a
            reference emulator that needs a file in the chip's place
@@ -74,6 +77,7 @@ struct Options {
     vary: Option<u8>,
     values: Vec<u8>,
     set: Vec<(u8, u8)>,
+    keys: Vec<String>,
 }
 
 fn parse_holds(text: &str) -> Result<Vec<(usize, usize, Input)>, String> {
@@ -135,6 +139,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         vary: None,
         values: Vec::new(),
         set: Vec::new(),
+        keys: Vec::new(),
     };
     let mut i = 0;
     while i < args.len() {
@@ -155,6 +160,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
                     .collect::<Result<_, _>>()
                     .map_err(|_| "--values XX,YY (hexadecimal)")?
             }
+            "--keys" => o.keys = value()?.split(',').map(str::to_string).collect(),
             "--set" => {
                 let v = value()?;
                 let (r, x) = v.split_once('=').ok_or("--set R1=25")?;
@@ -458,40 +464,104 @@ fn main() -> ExitCode {
                 let start = console.cpu.cycles() * console.bus.ticks();
                 console.bus.accesses = Some(Vec::new());
                 let mut pcs: Vec<(usize, u16)> = Vec::new();
+                // Lines that go between the accesses: the timer, and where the game enters the BIOS
+                // and comes back, with the registers of the bank in use and of bank 0.
+                let mut marks: Vec<(usize, String)> = Vec::new();
                 let mut last_timer = (console.cpu.timer, console.cpu.in_interrupt);
+                let mut last_pc = console.cpu.pc;
                 let ticks = console.bus.ticks();
                 let mut seen = |cpu: &forge_mcs48::Cpu, bus: &odemu_core::Bus| {
-                    pcs.push((bus.accesses.as_ref().map_or(0, Vec::len), cpu.pc));
+                    let index = bus.accesses.as_ref().map_or(0, Vec::len);
+                    pcs.push((index, cpu.pc));
+                    let at = (cpu.cycles() * ticks - start) as f64 / line;
                     let now = (cpu.timer, cpu.in_interrupt);
                     if now != last_timer {
-                        let at = (cpu.cycles() * ticks - start) as f64 / line;
                         let pc = if cpu.pc < 0x400 {
                             "bios".to_string()
                         } else {
                             format!("{:03X}", cpu.pc)
                         };
-                        println!(
-                            "# timer {:?} T={:02X} interrupt {} at {at:7.2} pc {pc} f{frame}",
-                            cpu.timer, cpu.t, cpu.in_interrupt
-                        );
+                        marks.push((
+                            index,
+                            format!(
+                                "# timer {:?} T={:02X} interrupt {} at {at:7.2} pc {pc} f{frame}",
+                                cpu.timer, cpu.t, cpu.in_interrupt
+                            ),
+                        ));
                         last_timer = now;
                     }
+                    let regs = |cpu: &forge_mcs48::Cpu| {
+                        let bank: Vec<String> =
+                            (0..8).map(|r| format!("{:02X}", cpu.register(r))).collect();
+                        let zero: Vec<String> =
+                            (0..8).map(|r| format!("{:02X}", cpu.ram[r])).collect();
+                        format!(
+                            "A={:02X} PSW={:02X} R0-7={} bank0={} P1={:02X} P2={:02X}",
+                            cpu.a,
+                            cpu.read_psw(),
+                            bank.join(" "),
+                            zero.join(" "),
+                            cpu.p1,
+                            cpu.p2
+                        )
+                    };
+                    if cpu.pc < 0x400 && last_pc >= 0x400 {
+                        marks.push((
+                            index,
+                            format!(
+                                "# enter ${:03X} from ${last_pc:03X} at {at:7.2} f{frame}: {}",
+                                cpu.pc,
+                                regs(cpu)
+                            ),
+                        ));
+                    } else if cpu.pc >= 0x400 && last_pc < 0x400 {
+                        marks.push((
+                            index,
+                            format!(
+                                "# back at ${:03X} at {at:7.2} f{frame}: {}",
+                                cpu.pc,
+                                regs(cpu)
+                            ),
+                        ));
+                    }
+                    last_pc = cpu.pc;
                 };
                 console.run_frame_stepped(held(&options, frame), &mut seen);
                 let accesses = console.bus.accesses.take().unwrap_or_default();
                 let mut p = 0;
-                for (i, (tick, write, address, value, p1)) in accesses.iter().enumerate() {
+                let mut m = 0;
+                for (i, a) in accesses.iter().enumerate() {
+                    while m < marks.len() && marks[m].0 <= i {
+                        println!("{}", marks[m].1);
+                        m += 1;
+                    }
+                    let (tick, address, value) = (&a.tick, a.address, a.value);
                     while p + 1 < pcs.len() && pcs[p + 1].0 <= i {
                         p += 1;
                     }
                     let pc = pcs.get(p).map_or(0, |p| p.1);
                     let at = (*tick - start) as f64 / line;
                     let pc = if pc < 0x400 { "bios".to_string() } else { format!("{pc:03X}") };
-                    println!(
-                        "{} {address:02X} {value:02X} at {at:7.2} pc {pc} f{frame} {}",
-                        if *write { "W" } else { "R" },
-                        odemu_core::bus::target_name(*p1)
-                    );
+                    use odemu_core::bus::AccessKind;
+                    match a.kind {
+                        AccessKind::Read | AccessKind::Write => println!(
+                            "{} {address:02X} {value:02X} at {at:7.2} pc {pc} f{frame} {}",
+                            if a.kind == AccessKind::Write { "W" } else { "R" },
+                            odemu_core::bus::target_name(a.p1)
+                        ),
+                        AccessKind::PortIn(n) => {
+                            println!("IN P{n} {value:02X} at {at:7.2} pc {pc} f{frame}");
+                        }
+                        AccessKind::PortOut(n) => {
+                            println!("OUT P{n} {value:02X} at {at:7.2} pc {pc} f{frame}");
+                        }
+                        AccessKind::Bus => {
+                            println!("IN BUS {value:02X} at {at:7.2} pc {pc} f{frame}")
+                        }
+                    }
+                }
+                for (_, text) in &marks[m..] {
+                    println!("{text}");
                 }
             }
             Ok(())
@@ -572,8 +642,10 @@ fn main() -> ExitCode {
             let mut frame = 1;
             let mut until = console.begin_frame(held(&options, frame));
             let mut last = 0u16;
-            // The first entry from the cartridge, not a way through from inside the BIOS.
-            while u32::from(console.cpu.pc) != at || last < 0x400 {
+            // The first entry from the cartridge (from frame --from on), not a way through from
+            // inside the BIOS.
+            let first = options.from.unwrap_or(1);
+            while u32::from(console.cpu.pc) != at || last < 0x400 || frame < first {
                 last = console.cpu.pc;
                 if frame > options.frames {
                     eprintln!("the game did not reach ${at:03X} in {} frames", options.frames);
@@ -595,12 +667,40 @@ fn main() -> ExitCode {
                 };
                 console.cpu.ram[at] = x;
             }
+            if !options.keys.is_empty() {
+                // Each key held through the call, and what the routine gives back.
+                for name in &options.keys {
+                    let input = if name == "none" {
+                        Some(Input::default())
+                    } else {
+                        match parse_holds(&format!("1:{name}")) {
+                            Ok(h) => h.first().map(|h| h.2),
+                            Err(e) => {
+                                eprintln!("{e}");
+                                return ExitCode::FAILURE;
+                            }
+                        }
+                    };
+                    let n = notes::note(&console, None, None, input);
+                    let b: Vec<String> = n.bank0.iter().map(|v| format!("{v:02X}")).collect();
+                    let cycles =
+                        n.cycles.map_or("did not return".to_string(), |c| format!("{c} cycles"));
+                    println!(
+                        "{name:6} A={:02X} PSW={:02X} bank0={} P2={:02X} {cycles}",
+                        n.a,
+                        n.psw,
+                        b.join(" "),
+                        n.p2
+                    );
+                }
+                return ExitCode::SUCCESS;
+            }
             if options.values.is_empty() {
                 eprintln!("notes needs --values: the values that games are seen to pass");
                 return ExitCode::FAILURE;
             }
             for &value in &options.values {
-                let n = notes::note(&console, value, options.vary);
+                let n = notes::note(&console, Some(value), options.vary, None);
                 let cycles =
                     n.cycles.map_or("did not return".to_string(), |c| format!("{c} cycles"));
                 let [aa, a7, a8, a9] = n.registers;
