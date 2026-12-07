@@ -406,6 +406,26 @@ keys_end:
         sel rb1
         ret
 
+        org $15E
+pos_2:  mov a,r2
+        anl a,#$0F
+        swap a
+        mov r0,a
+        xrl a,#$F0
+        jnz pos_other
+        mov r1,#4
+        jmp pos_end
+
+        org $1A4
+        ; As long as the original takes (84 cycles from the call); R1 ends at 0.
+pos_other:
+        mov r1,#31
+.wait:  djnz r1,.wait
+        xrl a,#$EF
+pos_end:
+        add a,#0
+        ret
+
         org $107
 ; Game select's beep, the tune at $56 (seen: the cartridge starts with bank 0's R3 = 1, R4 = $56
 ; and the flags $40). Then as $1A2.
@@ -676,8 +696,11 @@ select_go:
         ret
         org $38B
         ret
+; ---- $3B1: from R2's low 4 bits n: R0 = n * 16; for n of 0 to 14, R1 = 0 and A = (n xor 1)
+; * 16 + 15, and for 15, R1 = 4 and A = 0; carry and auxiliary carry clear. Nothing else changes.
+; (Seen with odemu-dev notes --only 3B1 --vary R2 --regs: Clay Pigeon.)
         org $3B1
-        ret
+pos:    jmp pos_2
         org $3CF
         ret
         org $3DD
@@ -862,8 +885,7 @@ select_go:
         db $00
         db $00     ; $AF sound $AF: silent
         db $00
-        org $3B2
-        db $53     ; $B2 sound $B2: noise from 0001010111110000         fast, volume 10
+        org $3B3
         db $0F
         db $A8     ; $B4 sound $B4: silent
         db $BA

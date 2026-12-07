@@ -44,7 +44,8 @@ usage: odemu-dev COMMAND GAME [options]
            without it ours. --vary R0 to R7 puts the value in that register of the bank in use
            instead of A, and --set R1=25 (again for more) sets a register, or 3F=01 the CPU's RAM, for every value.
            --keys 0,1,space,...,none holds each key through the call instead, and shows A, the PSW and
-           bank 0's registers that it gives back
+           bank 0's registers that it gives back; --regs shows those and the bank in use for each
+           value instead of the sound
   regs     the 8244's registers after the frames, as hexadecimal
   charset  `odemu-dev charset FILE`: writes our character set as the 8244's 512 bytes, for a
            reference emulator that needs a file in the chip's place
@@ -78,6 +79,7 @@ struct Options {
     values: Vec<u8>,
     set: Vec<(u8, u8)>,
     keys: Vec<String>,
+    regs: bool,
 }
 
 fn parse_holds(text: &str) -> Result<Vec<(usize, usize, Input)>, String> {
@@ -140,6 +142,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         values: Vec::new(),
         set: Vec::new(),
         keys: Vec::new(),
+        regs: false,
     };
     let mut i = 0;
     while i < args.len() {
@@ -159,6 +162,10 @@ fn parse(args: &[String]) -> Result<Options, String> {
                     .map(|v| u8::from_str_radix(v.trim_start_matches('$'), 16))
                     .collect::<Result<_, _>>()
                     .map_err(|_| "--values XX,YY (hexadecimal)")?
+            }
+            "--regs" => {
+                o.regs = true;
+                i -= 1;
             }
             "--keys" => o.keys = value()?.split(',').map(str::to_string).collect(),
             "--set" => {
@@ -685,10 +692,12 @@ fn main() -> ExitCode {
                     let b: Vec<String> = n.bank0.iter().map(|v| format!("{v:02X}")).collect();
                     let cycles =
                         n.cycles.map_or("did not return".to_string(), |c| format!("{c} cycles"));
+                    let r: Vec<String> = n.bank.iter().map(|v| format!("{v:02X}")).collect();
                     println!(
-                        "{name:6} A={:02X} PSW={:02X} bank0={} P2={:02X} {cycles}",
+                        "{name:6} A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles}",
                         n.a,
                         n.psw,
+                        r.join(" "),
                         b.join(" "),
                         n.p2
                     );
@@ -701,6 +710,22 @@ fn main() -> ExitCode {
             }
             for &value in &options.values {
                 let n = notes::note(&console, Some(value), options.vary, None);
+                if options.regs {
+                    let hex = |r: &[u8; 8]| {
+                        r.iter().map(|v| format!("{v:02X}")).collect::<Vec<_>>().join(" ")
+                    };
+                    let cycles =
+                        n.cycles.map_or("did not return".to_string(), |c| format!("{c} cycles"));
+                    println!(
+                        "{value:02X}: A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles}",
+                        n.a,
+                        n.psw,
+                        hex(&n.bank),
+                        hex(&n.bank0),
+                        n.p2
+                    );
+                    continue;
+                }
                 let cycles =
                     n.cycles.map_or("did not return".to_string(), |c| format!("{c} cycles"));
                 let [aa, a7, a8, a9] = n.registers;
