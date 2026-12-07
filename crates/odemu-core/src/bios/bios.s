@@ -116,14 +116,73 @@ ram_on: orl p1,#$08
         anl p1,#$AF
         ret
 
-; ---- $0F1: clears the 8244's objects and turns the display on, interrupts on, bank 1.
+; ---- $0F1, $0FE, $102 and $106: clear the RAMs and the 8244, as the original's (seen with
+; odemu-dev taps and notes: The Blobbers, Q-Bert, Buraco Negro, Robot City, Frogger). $106: port 1
+; for the 8244 (bits 3 and 4 high, then 3 and 6 low), display off, $FF-$80 = 0 and $7F-$00 = $F8
+; from the top down, display on. $102: the RAM's $7F-$00 = 0 with port 1 as it is, then $106. $0FE:
+; port 1 for the RAM (bits 3 and 4 high, then 4 and 6 low), $FF-$00 = 0, then $106. $0F1: $0E7, the
+; CPU's RAM $20-$3F = 0, then $0FE, then interrupts on. R0 and R1 end at 0 and the flags are kept.
         org $0F1
 clear:  call vdc_on
-        call display_off
-        call clear_objects
+        call clear_iram
+        call clear_all
         en i
-        sel rb1
+        ret
+; From R0 down to 0, A; 4 cycles a byte, as the original's.
+clear_down:
+        movx @r0,a
+        djnz r0,clear_down
+        movx @r0,a
+        ret
+
+        org $0FE
+clear_all:
+        orl p1,#$18
+        jmp clear_all_2
+        org $102
+clear_low:
+        mov r0,#$7F
+        jmp clear_ram
+        org $106
+clear_vdc:
+        orl p1,#$18
+        anl p1,#$B7
+        call display_off
+        jmp clear_vdc_2
+
+        org $13E
+clear_all_2:
+        anl p1,#$AF
+        mov r0,#$FF
+        jmp clear_ram
+        org $1E0
+clear_ram:
+        clr a
+        call clear_down
+        jmp clear_vdc
+        org $034
+clear_vdc_2:
+        clr a
+        mov r0,#$FF
+        mov r1,#$80
+.high:  movx @r0,a
+        dec r0
+        djnz r1,.high
+        mov a,#$F8
+        call clear_down
         jmp display_on
+        org $23B
+clear_iram:
+        clr a
+        mov r0,#$3F
+        mov r1,#$20
+        jmp clear_iram_2
+        org $146
+clear_iram_2:
+        mov @r0,a
+        dec r0
+        djnz r1,clear_iram_2
+        ret
 
 ; ---- $11C: display off: bits 5 and 3 of $A0 cleared, with bank 0's R0; back in bank 1.
         org $11C
@@ -503,7 +562,7 @@ keys_end:
         sel rb1
         ret
 
-        org $107
+        org $198
 ; Game select's beep, the tune at $56 (seen: the cartridge starts with bank 0's R3 = 1, R4 = $56
 ; and the flags $40), with $1A2.
 beep:   mov r0,#FLAGS
@@ -718,10 +777,6 @@ select_go:
 ; Entries that games use and ours has no routine for yet: each returns at once. They are written
 ; here so that the assembler refuses a body that runs into one.
         org $0BA
-        ret
-        org $102
-        ret
-        org $106
         ret
 ; ---- $13D: waits for a new key, in the second bank (bios_ext.s).
         org $13D

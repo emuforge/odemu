@@ -45,7 +45,7 @@ usage: odemu-dev COMMAND GAME [options]
            instead of A, and --set R1=25 (again for more) sets a register, or 3F=01 the CPU's RAM, or ram:7F=02 the RAM, for every value.
            --keys 0,1,space,...,none holds each key through the call instead, and shows A, the PSW and
            bank 0's registers that it gives back; --regs shows those and the bank in use for each
-           value instead of the sound, with the CPU's RAM at $38 and the RAM at $60 to $7F. --returns
+           value instead of the sound, with the CPU's RAM from $10 and the RAM at $60 to $7F. --returns
            waits for the call to come back (for a routine that waits for frames)
   regs     the 8244's registers after the frames, as hexadecimal
   charset  `odemu-dev charset FILE`: writes our character set as the 8244's 512 bytes, for a
@@ -718,7 +718,7 @@ fn main() -> ExitCode {
                     let q: Vec<String> = n.queue.iter().map(|v| format!("{v:02X}")).collect();
                     let i: Vec<String> = n.iram.iter().map(|v| format!("{v:02X}")).collect();
                     println!(
-                        "{name:6} A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} A0={:02X} iram38={} ram60={}",
+                        "{name:6} A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} A0={:02X} iram10={} ram60={}",
                         n.a,
                         n.psw,
                         r.join(" "),
@@ -746,7 +746,7 @@ fn main() -> ExitCode {
                     let q: Vec<String> = n.queue.iter().map(|v| format!("{v:02X}")).collect();
                     let i: Vec<String> = n.iram.iter().map(|v| format!("{v:02X}")).collect();
                     println!(
-                        "{value:02X}: A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} A0={:02X} iram38={} ram60={}",
+                        "{value:02X}: A={:02X} PSW={:02X} R0-7={} bank0={} P2={:02X} {cycles} A0={:02X} iram10={} ram60={}",
                         n.a,
                         n.psw,
                         hex(&n.bank),

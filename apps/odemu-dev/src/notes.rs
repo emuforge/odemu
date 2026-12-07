@@ -42,9 +42,9 @@ pub struct Note {
     /// The registers of the bank in use after it.
     pub bank: [u8; 8],
     /// The RAM's $60 to $7F after it (where the BIOS's update queue grows), and the CPU's RAM's
-    /// $38 to $3F.
+    /// $10 to $3F.
     pub queue: [u8; 32],
-    pub iram: [u8; 8],
+    pub iram: [u8; 48],
     /// The 8244's $A0.
     pub control: u8,
 }
@@ -201,7 +201,7 @@ pub fn note(
         p2: console.cpu.p2,
         bank: std::array::from_fn(|r| console.cpu.register(r as u8)),
         queue: console.bus.ram[0x60..0x80].try_into().unwrap_or_default(),
-        iram: console.cpu.ram[0x38..0x40].try_into().unwrap_or_default(),
+        iram: console.cpu.ram[0x10..0x40].try_into().unwrap_or([0; 48]),
         control: console.bus.vdc.read(0xA0),
     }
 }
