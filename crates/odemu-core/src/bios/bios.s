@@ -93,6 +93,17 @@ keys:   sel rb0
         anl p1,#$FB
         jmp keys_scan
 
+; ---- $089: the update queue written now, from its top: R0 = $7F, then as $08B, which writes it
+; from R0 (second bank). $098: port 1 for the 8244 and the display on (second bank).
+        org $089
+flush_top:
+        mov r0,#$7F
+        org $08B
+flush_now:
+        movd p5,a
+        org $098
+show:   movd p5,a
+
 ; ---- $0E7: port 1 for the 8244.
         org $0E7
 vdc_on: orl p1,#$10
@@ -628,12 +639,6 @@ select_go:
 ; ---------------------------------------------------------------------------------------------
 ; Entries that games use and ours has no routine for yet: each returns at once. They are written
 ; here so that the assembler refuses a body that runs into one.
-        org $089
-        ret
-        org $08B
-        ret
-        org $098
-        ret
         org $0BA
         ret
         org $102

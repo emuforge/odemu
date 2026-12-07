@@ -1,7 +1,8 @@
 ; odemu's BIOS, its second bank: routines that do not fit in the 8048's 1 KB. A game cannot see
 ; it: an entry in the first bank switches here with MOVD P5,A, and the routine goes on at the next
 ; address in this bank, and comes back through BACK or BACK_IRQ (common.s). The address after each
-; entry ($17D, $1B1, $23B, $3B2) holds its jump, so the routines' bodies keep clear of them.
+; entry ($08C, $099, $13E, $17D, $1B1, $23B, $3B2) and the ways back and across (common.s) hold
+; their own bytes, so the routines' bodies keep clear of them.
 ;
 ; Built by build.rs with forge-mcs48's assembler, after common.s. What no line writes is RET.
 
@@ -50,7 +51,7 @@ steps:  db $1F, $0F, $FF, $F0, $F1, $01, $11
 ; --vary A --regs and taps: Armored Encounter, Dynasty.)
         org $17D
         jmp digits
-        org $040
+        org $1C0
 digits: mov r2,a
         orl p1,#$08
         anl p1,#$AF
@@ -330,4 +331,43 @@ new_key:
         movx a,@r0
         call KEYS_FAR
         jb7 .frame
+        jmp BACK
+
+; ---- $08B (its entry in the first bank switches here; $089 sets R0 = $7F first): the update queue
+; written now, from R0 down: display off, port 1 to copy mode ($FF, then $E7), each record (count,
+; the 8244's address, the data, last first) until a count of 0, at which R0 stays; then as $098.
+; $098: port 1 for the 8244 ($FF, then $B7) and the display on, with R1 = $A0. (Seen with
+; odemu-dev taps: Billard Electrique, Baseball, Demon Attack.)
+        org $08C
+        jmp flush_now
+        org $099
+        jmp show
+        org $3C0
+flush_now:
+        mov r1,#VDC_CONTROL
+        movx a,@r1
+        anl a,#$D7
+        movx @r1,a
+        orl p1,#$58
+        anl p1,#$E7
+.record:
+        movx a,@r0
+        jz show
+        mov r2,a
+        dec r0
+        movx a,@r0
+        mov r1,a
+        dec r0
+.byte:  movx a,@r0
+        movx @r1,a
+        inc r1
+        dec r0
+        djnz r2,.byte
+        jmp .record
+show:   orl p1,#$58
+        anl p1,#$B7
+        mov r1,#VDC_CONTROL
+        movx a,@r1
+        orl a,#$28
+        movx @r1,a
         jmp BACK
