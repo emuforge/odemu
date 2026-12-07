@@ -512,36 +512,34 @@ put_char_2:
 joystick_2:
         in a,p1
         mov r0,a
+        ; Port 2's bits 0 to 2 choose the stick (R1, 0 or 1).
+        anl p2,#$F8
         mov a,r1
-        anl a,#7
-        mov r2,a
-        in a,p2
-        anl a,#$F8
-        orl a,r2
-        outl p2,a
-        ; Keyboard and joysticks on; the 8244 and the RAM off.
+        jz .stick
+        orl p2,#1
+.stick: ; Keyboard and joysticks on; the 8244 and the RAM off.
         orl p1,#$18
         anl p1,#$FB
         ins a,bus
         mov r1,a
         mov a,r0
         outl p1,a
-        ; X: right is bit 1, left bit 3.
+        ; X: right adds 1, left takes 1; Y: down adds 1, up takes 1, so that both cancel (seen:
+        ; up and down held together give 0).
         mov r2,#0
+        mov r3,#0
         mov a,r1
         jb1 .not_right
-        mov r2,#1
+        inc r2
 .not_right:
         jb3 .not_left
-        mov r2,#$FF
+        dec r2
 .not_left:
-        ; Y: up is bit 0, down bit 2.
-        mov r3,#0
         jb2 .not_down
-        mov r3,#1
+        inc r3
 .not_down:
         jb0 .not_up
-        mov r3,#$FF
+        dec r3
 .not_up:
         clr f0
         jb4 .no_button
