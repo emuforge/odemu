@@ -83,7 +83,9 @@ const HBF: u64 = 3;
 pub mod control {
     /// An interrupt at each H-blank.
     pub const HBLANK_IRQ: u8 = 0x01;
-    /// Latches the beam's position into $A4 and $A5; 0 lets them follow the beam.
+    /// $A4 and $A5 follow the beam while it is 1; when it goes to 0 they keep the position where
+    /// the beam was (seen: Super Cobra sets it and waits for $A5 to move; Dan Boris, 4.6, has it
+    /// the other way).
     pub const LATCH: u8 = 0x02;
     /// An interrupt when the sound's register has been shifted out.
     pub const SOUND_IRQ: u8 = 0x04;
@@ -325,7 +327,7 @@ impl Vdc {
             0xA2 => std::mem::take(&mut self.collided),
             0xA4 | 0xA5 => {
                 let (y, x) =
-                    if self.regs[0xA0] & control::LATCH != 0 { self.latched } else { self.beam() };
+                    if self.regs[0xA0] & control::LATCH != 0 { self.beam() } else { self.latched };
                 if address == 0xA4 { y } else { x }
             }
             _ => self.regs[usize::from(address)],
@@ -339,10 +341,9 @@ impl Vdc {
             // The objects cannot be written while they are shown (Dan Boris, 4.0 and 4.6).
             0x00..=0x9F if control & control::FOREGROUND != 0 => return,
             0xC0..=0xFF if control & control::GRID != 0 => return,
-            // Each write with bit 1 set latches the beam's position again (K.C. Munchkin writes it
-            // again and again, and waits for the position to change).
+            // Bit 1 going from 1 to 0 keeps where the beam is.
             0xA0 => {
-                if value & control::LATCH != 0 {
+                if value & control::LATCH == 0 && control & control::LATCH != 0 {
                     self.latched = self.beam();
                 }
             }
