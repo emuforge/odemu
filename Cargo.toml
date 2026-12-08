@@ -17,13 +17,14 @@ publish = false
 
 [workspace.dependencies]
 # The chips that know no console, in forge.
-forge-mcs48 = { git = "https://github.com/emuforge/forge", rev = "2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0" }
+forge-mcs48 = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
 # How all state is saved. A pinned commit: forge is not changed from here, and a newer one is a change of this hash.
-forge-state = { git = "https://github.com/emuforge/forge", rev = "2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0" }
-forge-app = { git = "https://github.com/emuforge/forge", rev = "2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0" }
-forge-firmware = { git = "https://github.com/emuforge/forge", rev = "2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0" }
-forge-libretro = { git = "https://github.com/emuforge/forge", rev = "2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0" }
-forge-sweep = { git = "https://github.com/emuforge/forge", rev = "2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0" }
+forge-state = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-firmware = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-libretro = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-wasm = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
+forge-sweep = { git = "https://github.com/emuforge/forge", rev = "5415b3ce01de003e7c2dc35ca9101dad01450a19" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

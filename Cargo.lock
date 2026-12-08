@@ -593,7 +593,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 [[package]]
 name = "forge-app"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0#2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "android-activity",
  "cpal",
@@ -620,7 +620,7 @@ dependencies = [
 [[package]]
 name = "forge-disc"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0#2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "chd",
  "crc32fast",
@@ -631,7 +631,7 @@ dependencies = [
 [[package]]
 name = "forge-firmware"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0#2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "serde_json",
  "sha1",
@@ -640,7 +640,7 @@ dependencies = [
 [[package]]
 name = "forge-lab"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0#2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "serde",
  "serde_json",
@@ -650,7 +650,7 @@ dependencies = [
 [[package]]
 name = "forge-libretro"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0#2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "forge-app",
  "forge-disc",
@@ -663,7 +663,7 @@ dependencies = [
 [[package]]
 name = "forge-mcs48"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0#2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "forge-state",
 ]
@@ -671,12 +671,12 @@ dependencies = [
 [[package]]
 name = "forge-menu"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0#2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 
 [[package]]
 name = "forge-pulse"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0#2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "log",
  "pulseaudio",
@@ -685,16 +685,26 @@ dependencies = [
 [[package]]
 name = "forge-state"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0#2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 
 [[package]]
 name = "forge-sweep"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0#2fa3784251ba2c05bcfd6b71a2947d8c7a438ef0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
 dependencies = [
  "forge-lab",
  "jpeg-encoder",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "forge-wasm"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=5415b3ce01de003e7c2dc35ca9101dad01450a19#5415b3ce01de003e7c2dc35ca9101dad01450a19"
+dependencies = [
+ "forge-app",
+ "log",
  "serde_json",
 ]
 
@@ -1712,6 +1722,14 @@ name = "odemu-libretro"
 version = "0.1.0"
 dependencies = [
  "forge-libretro",
+ "odemu",
+]
+
+[[package]]
+name = "odemu-wasm"
+version = "0.1.0"
+dependencies = [
+ "forge-wasm",
  "odemu",
 ]
 
