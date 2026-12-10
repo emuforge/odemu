@@ -6,9 +6,6 @@
 //! [`EMULATOR`], and a front end takes the core as [`CORE`].
 #![deny(unsafe_code)]
 
-use std::path::Path;
-
-use forge_app::files;
 use forge_app::screen::Screen;
 use forge_app::standalone::{
     Button, Console, Core, Emulator, Input, Opens, PLAYERS, Setting, Start, Values,
@@ -119,6 +116,7 @@ static SETTINGS: [Setting; 1] = [Setting {
     at_reset: true,
     on_controls: false,
     excludes: "",
+    per_game: false,
 }];
 
 /// What forge-app runs.
@@ -126,7 +124,7 @@ pub static EMULATOR: Emulator = Emulator {
     name: "odemu",
     version: env!("CARGO_PKG_VERSION"),
     commit: option_env!("EMUFORGE_BUILD_COMMIT"),
-    files: &["bin", "rom", "zip"],
+    files: &["bin", "rom"],
     buttons: &BUTTONS,
     own_screen: false,
     settings: &SETTINGS,
@@ -134,7 +132,7 @@ pub static EMULATOR: Emulator = Emulator {
 Joystick: a gamepad's D-pad or left stick and bottom button, or the arrows and the app's fire key
 Keyboard: the console's keys on the same keys (letters, digits, space, Enter, Backspace for clear)
 Game select: a number key, or the gamepad's start (1), select (2), left (3), top (4)",
-    load: |game, start| Ok(Box::new(Game::load(game, start, None)?)),
+    load: |game, start| Ok(Box::new(Game::load(game, start, start.game_name())?)),
 };
 
 /// Best-effort TV standard from parenthesized or bracketed region tags in a file's name
@@ -190,14 +188,6 @@ struct Game {
 }
 
 impl Game {
-    /// Opens a game by its path so "Auto" can inspect filename region tags (the cartridges carry
-    /// no header).
-    fn open(path: &Path, start: &Start) -> Result<Box<dyn Console>, String> {
-        let game = files::read_game(path, &["bin", "rom"])?;
-        let name = path.file_name().and_then(|n| n.to_str());
-        Ok(Box::new(Self::load(&game, start, name)?))
-    }
-
     fn load(game: &[u8], start: &Start, name: Option<&str>) -> Result<Self, String> {
         let cartridge = Cartridge::load(game).map_err(|e| e.to_string())?;
         let video = match start.settings()[0] {
@@ -309,9 +299,8 @@ impl Console for Game {
     }
 }
 
-/// The core as a front end takes it: a game is opened by its path so "Auto" can read filename
-/// region tags.
-pub static CORE: Core = Core { emulator: &EMULATOR, opens: Opens::Paths(Game::open) };
+/// The core as a front end takes it.
+pub static CORE: Core = Core { emulator: &EMULATOR, opens: Opens::Files };
 
 /// What the desktop knows the app by: its id, its icon and its desktop entry (forge-app's
 /// `desktop`). A front end can show the icon too.
@@ -325,7 +314,7 @@ pub const DESKTOP: forge_app::desktop::App = forge_app::desktop::App {
 #[cfg(not(target_os = "android"))]
 pub fn main() -> std::process::ExitCode {
     forge_app::desktop::set(DESKTOP);
-    forge_app::standalone::main_with_paths(&EMULATOR, Game::open)
+    forge_app::standalone::main(&EMULATOR)
 }
 
 /// Where Android starts the app (forge-app's NativeActivity). A front end with several cores in
@@ -334,7 +323,7 @@ pub fn main() -> std::process::ExitCode {
 #[allow(unsafe_code, reason = "the activity finds the app by this name")]
 #[unsafe(no_mangle)]
 fn android_main(app: forge_app::standalone::AndroidApp) {
-    forge_app::standalone::android_main_with_paths(&EMULATOR, Game::open, app);
+    forge_app::standalone::android_main(&EMULATOR, app);
 }
 
 #[cfg(test)]
