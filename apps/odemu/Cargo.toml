@@ -13,11 +13,20 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["activity"]
+default = ["activity", "phosphor", "keypad", "overscan"]
 # Android's entry point (`android_main`), for this app's own APK. A front end that links several
 # cores into one library has its own, and turns this off (`default-features = false`).
 activity = []
+# Phosphor persistence / O2EM frame-mix flicker reduction (zero-cost when Off).
+phosphor = ["dep:forge-extra-phosphor"]
+# On-screen L2-held virtual membrane keyboard overlay (zero-cost when closed).
+keypad = ["dep:forge-keypad"]
+# Overscan cropping (zero-cost when Off).
+overscan = ["dep:forge-extra-overscan"]
 
 [dependencies]
 forge-app.workspace = true
 odemu-core = { path = "../../crates/odemu-core" }
+forge-extra-phosphor = { workspace = true, optional = true }
+forge-keypad = { workspace = true, optional = true }
+forge-extra-overscan = { workspace = true, optional = true }

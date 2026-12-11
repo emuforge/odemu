@@ -18,5 +18,5 @@ name = "odemu_libretro"
 crate-type = ["cdylib"]
 
 [dependencies]
-odemu = { path = "../odemu", default-features = false }
+odemu = { path = "../odemu", default-features = false, features = ["phosphor", "keypad", "overscan"] }
 forge-libretro.workspace = true
