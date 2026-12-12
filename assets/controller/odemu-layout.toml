@@ -1,0 +1,108 @@
+version = 1
+emulator = "odemu"
+viewbox = [400, 260]
+
+[[control]]
+id = "up"
+label = "Up"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.350
+y = 0.369
+r = 0.036
+analog = false
+
+[[control]]
+id = "down"
+label = "Down"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.350
+y = 0.677
+r = 0.036
+analog = false
+
+[[control]]
+id = "left"
+label = "Left"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.248
+y = 0.523
+r = 0.036
+analog = false
+
+[[control]]
+id = "right"
+label = "Right"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.453
+y = 0.523
+r = 0.036
+analog = false
+
+[[control]]
+id = "fire"
+label = "Fire"
+group = "face"
+shape = "circle"
+x = 0.220
+y = 0.315
+r = 0.042
+analog = false
+
+[[control]]
+id = "1"
+label = "1"
+group = "center"
+shape = "rect"
+x = 0.705
+y = 0.296
+w = 0.100
+h = 0.131
+analog = false
+
+[[control]]
+id = "2"
+label = "2"
+group = "center"
+shape = "rect"
+x = 0.820
+y = 0.296
+w = 0.100
+h = 0.131
+analog = false
+
+[[control]]
+id = "3"
+label = "3"
+group = "center"
+shape = "rect"
+x = 0.705
+y = 0.458
+w = 0.100
+h = 0.131
+analog = false
+
+[[control]]
+id = "4"
+label = "4"
+group = "center"
+shape = "rect"
+x = 0.820
+y = 0.458
+w = 0.100
+h = 0.131
+analog = false
+
+[[control]]
+id = "keyboard"
+label = "Keyboard"
+group = "center"
+shape = "rect"
+x = 0.763
+y = 0.677
+w = 0.215
+h = 0.200
+analog = false
