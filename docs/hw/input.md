@@ -11,7 +11,7 @@ The keyboard is a 6-row × 8-column matrix (Dan Boris, appendix A):
 | Row | Col 0 | Col 1 | Col 2 | Col 3 | Col 4 | Col 5 | Col 6 | Col 7 |
 |---|---|---|---|---|---|---|---|---|
 | 0 | `0` | `1` | `2` | `3` | `4` | `5` | `6` | `7` |
-| 1 | `8` | `9` | — | — | `space` | `?` | `L` | `P` |
+| 1 | `8` | `9` | - | - | `space` | `?` | `L` | `P` |
 | 2 | `+` | `W` | `E` | `R` | `T` | `U` | `I` | `O` |
 | 3 | `Q` | `S` | `D` | `F` | `G` | `H` | `J` | `K` |
 | 4 | `A` | `Z` | `X` | `C` | `V` | `B` | `M` | `.` |
@@ -53,7 +53,10 @@ To read a joystick, the 8048 sets `P1.2 = 0` (scanner enabled) with `P1.3 = 1` a
 - **Gamepad / controller buttons:** D-pad or left stick drives the joystick, bottom face button is
   `fire`, and `Start`, `Select`, left face button, and top face button press keys `1`, `2`, `3`,
   and `4` so game-select menus can be started from a controller alone.
-- **Single-player dual-stick routing:** because some Odyssey 2 games read joystick 0 for player 1
-  and others read joystick 1, `apps/odemu` mirrors player 1's stick onto both joystick ports
-  whenever player 2 is idle. As soon as player 2 presses any direction or fire, the two ports
-  operate independently.
+- **Single-player dual-stick routing and live swap:** because some Odyssey 2 games read joystick 0
+  for player 1 and others read joystick 1, `apps/odemu` mirrors player 1's stick onto both
+  joystick ports whenever player 2 is idle (when **Swap Controllers** is `Off`). Turning **Swap
+  Controllers (P1 <-> P2)** `On` routes Player 1 strictly to stick 1 and Player 2 to stick 0.
+- **Virtual membrane keyboard (`keypad` extra):** holding `L2` opens the translucent `"O2
+  KEYBOARD"` overlay navigated with the D-pad or left stick and pressed with South (`fire`),
+  including a console `RESET` key ([Using odemu](../using.md#controls)).

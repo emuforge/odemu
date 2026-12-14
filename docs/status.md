@@ -1,68 +1,64 @@
 # Status
 
-What works today, and what does not. [Roadmap](../ROADMAP.md) says what comes next. What games do
-on odemu is in [its compatibility database](https://emuforge.org/emulators/odemu/compatibility/),
-and not here.
+What is implemented today and what is not. [Roadmap](../ROADMAP.md) describes upcoming work.
+Per-game test results belong strictly in the
+[compatibility database](https://emuforge.org/emulators/odemu/compatibility/), never here.
 
 ## The console
 
-| Part | State |
-|---|---|
-| 8048 CPU | Implemented in forge's `forge-mcs48`: all instructions, register banks, timer/counter on `T1`, external `/INT`, and ports ([memory and ports](hw/memory.md)) |
-| Video chip (8244 / 8245) | Grid, dots, box fill, 12 single characters, 4 quads, 4 sprites (with shift and double size), our own 64-character ROM, mid-frame register changes, write blocking while display bits are on, character/quad Y bit-0 masking, `$A2` collisions, level-sensitive V-blank `/INT`, active-high H-blank on `$A1.0` and `T1`, and `P1.7` luminance ([the video chip](hw/vdc.md)) |
-| Sound | 24-bit shift register, slow and fast rates, 16-level volume, 16-bit LFSR noise, 24-bit service flag/IRQ, live output across `$AA.7` toggles, sampled 3 times per scanline (~47.2 kHz NTSC / ~46.7 kHz PAL) ([sound](hw/sound.md)) |
-| Memory and cartridges | 128 B external RAM (`$00–$7F`), copy mode (`P1.6`), 2 KB / 4 KB / 8 KB banked ROMs, and Philips Videopac 4 KB XROM (`$400–$FFF` code + `$000–$3FF` external data) ([cartridges](hw/cartridges.md)) |
-| Keyboard and joysticks | 6×8 keyboard matrix with 74LS148 inverted column encoding, plus two 4-way fire-button joysticks on `INS A,BUS` ([input](hw/input.md)) |
-| Regions | NTSC (8244, 263 lines, 455 ticks/line) and PAL (8245, 313 lines, 456 ticks/line) |
-| Our BIOS | Built-in replacement in `crates/odemu-core/src/bios/`: game select, tunes and sound table, V-blank update queue, clock, keyboard and joystick routines, character helper, and clears ([the BIOS](hw/bios.md)). No original BIOS dump is needed |
-| Add-ons | *The Voice* speech module, the C7010 Chess module, and Videopac+ G7400 extended graphics are not emulated |
-| Savestates | Full console state in forge's `forge-state` (`ODCO` v1, `BUS ` v2, `8244` v3), with versioned migration |
+| Subsystem | Crate | State |
+|---|---|---|
+| Intel 8048 CPU | `forge-mcs48` | Implemented: all MCS-48 instructions, register banks, timer/counter on `T1`, external level-sensitive `/INT`, and Port 1/2/BUS I/O ([CPU, memory, and ports](hw/memory.md)) |
+| Video chip (8244 / 8245) | `crates/odemu-core` | Implemented: grid, dots, box fill, 12 single characters, 4 quads, 4 sprites (shift and double size), original 64-character ROM, mid-frame register writes, display-bit write blocking, character/quad Y bit-0 masking, `$A2` collisions, level-sensitive V-blank `/INT`, active-high H-blank on `$A1.0` and `T1`, and `P1.7` active-low luminance ([The video chip](hw/vdc.md)) |
+| Sound (8244 / 8245) | `crates/odemu-core` | Implemented: 24-bit shift register, slow (16 lines/bit) and fast (4 lines/bit) rates, 16-level linear volume, 16-bit LFSR noise, 24-bit service flag/IRQ, live output across `$AA.7` toggles, sampled 3x per scanline (~47.2 kHz NTSC / ~46.7 kHz PAL) ([Sound](hw/sound.md)) |
+| Memory and cartridges | `crates/odemu-core` | Implemented: 128 B external RAM (`$00..$7F`), copy mode (`P1.6`), 2 KB / 4 KB / 8 KB banked ROMs, and Philips Videopac 4 KB XROM (`$400..$FFF` code + `$000..$3FF` external data) ([Cartridges](hw/cartridges.md)) |
+| Keyboard and joysticks | `crates/odemu-core` | Implemented: 6x8 membrane keyboard matrix with 74LS148 inverted column encoding, plus two 4-way single-button joysticks on `INS A,BUS` ([Keyboard and joysticks](hw/input.md)) |
+| Regions | `crates/odemu-core` | Implemented: NTSC (8244, 263 lines, 455 ticks/line, ~59.83 Hz) and PAL (8245, 313 lines, 456 ticks/line, ~49.70 Hz) |
+| Built-in BIOS | `crates/odemu-core` | Implemented (`src/bios/`): game select, tunes and sound table, V-blank update queue, clock, keyboard and joystick routines, character helpers, and clears ([The BIOS](hw/bios.md)). No original BIOS dump is needed |
+| Add-ons | None yet | *The Voice* speech module (SP0256-019), C7010 Chess module, and Videopac+ G7400 extended graphics (EF9340/EF9341) are not emulated |
+| Savestates | `crates/odemu-core` | Implemented: full console state in `forge-state` (`ODCO` v1, `MC48` v1, `BUS ` v2, `8244` v3) with backward-compatible migration ([Savestates](savestates.md)) |
 
 ## The app
 
-The standalone app is forge's `forge-app` with odemu's core: window, fullscreen, sound, gamepads,
-keyboard, menu overlay, ten savestate slots, fast forward, screenshots, and button mapping are
-forge's ([cores and front ends](https://github.com/emuforge/harness/blob/main/guides/frontends.md)).
-It opens `.bin`, `.rom`, and `.zip` files. Its **Region** setting (`Auto`, `NTSC (Odyssey 2)`,
-`PAL (Videopac)`) takes effect at reset; `Auto` picks PAL or NTSC from filename region tags and
-falls back to PAL for 4 KB XROM cartridges and NTSC otherwise. While player 2 holds nothing, player
-1's stick drives both sticks, since Odyssey 2 games vary in which port single-player mode reads.
-
-- `apps/odemu-libretro` provides the libretro core through forge's adapter.
-- `apps/odemu-lab` provides the compatibility lab (`list`, `steady`, `sweep`, `pack`).
-- The desktop app has not yet had a full scripted UI run ([how](https://github.com/emuforge/harness/blob/main/guides/playbooks/test-app.md)),
-  and the libretro core has not yet been tested inside a third-party libretro front end.
+| App | Crate | State |
+|---|---|---|
+| Standalone app | `apps/odemu` | Implemented on `forge-app`: Linux (x86-64/arm64, glibc/musl), universal macOS, Windows x86-64, Android arm64, iOS arm64; automatic NTSC/PAL detection, single-player dual-stick routing + live P1/P2 swap, 48-key keyboard + `L2`-held `"O2 KEYBOARD"` overlay, 10 savestate slots, fast forward, default-built extras (`phosphor`, `overscan`, `keypad`) |
+| Libretro and `forge-c` core | `apps/odemu-libretro` | Implemented: dual-export dynamic library (`retro_*` + `emuforge_*` v0.2 ABI) with bundled Odyssey 2 controller SVG/layout assets |
+| WebAssembly core | `apps/odemu-wasm` | Implemented: zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
+| Compatibility lab | `apps/odemu-lab` | Implemented on `forge-sweep`: `list`, `steady`, `sweep`, and `pack` |
+| Developer CLI | `apps/odemu-dev` | Implemented: `run`, `shot`, `wav`, `bios`, `taps`, `vblanks`, `handoff`, `notes`, `regs`, `charset`, plus opt-in `--features firmware` (`compare`, `--firmware`) |
 
 ## Commandments not kept yet
 
-[What every core has to have](https://github.com/emuforge/harness/blob/main/guides/commandments.md),
-and what is missing here. Take a row out when a test shows that it is kept.
+Against [emuforge's ten commandments](https://github.com/emuforge/harness/blob/main/guides/commandments.md):
 
 | | Missing |
 |---|---|
-| 1, 2 | the C API is not built yet; `--core` and the libretro core have not been tried in an external front end |
-| 3 | *The Voice*, the C7010 Chess module, and Videopac+ G7400 hardware are not emulated, and some rarely called BIOS routines or exact cycle timings remain to be refined |
-| 4 | button mapping is forge-app's and has not been checked end-to-end on a gamepad |
-| 5 | rewind, which forge does not have yet |
-| 6 | a test does not yet snapshot the exact serialized byte layout of every savestate section version |
-| 7 | determinism is checked by `odemu-lab steady` on real games, but not yet enforced as a unit test in CI |
-| 8 | no automated speed standard or movie benchmark yet |
-| 9 | compatibility results have not yet been published to `odemu-compatibility`, and no release binary has been published yet |
+| 1. The interface | Settings and controller mappings live in `apps/odemu/src/lib.rs` over `odemu-core`; `Region` applies on reset |
+| 2. One binary | Standalone binaries and dual-export libretro/`forge-c` libraries are packaged separately by forge's release scripts |
+| 3. Hardware completeness | *The Voice*, C7010 Chess module, and Videopac+ G7400 hardware are not emulated yet, and a few rarely called BIOS routines or exact cycle timings remain to be refined |
+| 4. Controls | End-to-end physical gamepad remapping and scripted UI app tests have not yet been run |
+| 5. The base | Rewind is not yet implemented in `forge-app` |
+| 6. Savestates | A unit test does not yet snapshot the exact serialized byte layout (`shape_hash`) of every section version |
+| 8. Standard build and speed | No automated CI speed benchmark or movie benchmark gate yet |
+| 9. Tested in every mode | CI has no ROM files, so `odemu-lab`, `--core`, and libretro/Wasm gameplay checks run locally rather than in CI |
 
 ## Known gaps and guesses
 
-Each guess is marked in the code with what it rests on.
+Each guess is marked in the code with what it rests on:
 
-- **Add-on hardware:** writes to external RAM addresses `$80–$FF` (where *The Voice* sits when
-  attached) are ignored, and reads return `$FF`.
-- **Palette:** the 16 RGB values (`crates/odemu-core/src/palette.rs`) use `$AA` for active channels
-  and `+$55` for bright, matching Dan Boris's colour names rather than measured composite voltages.
-- **Aspect ratio:** the standalone app reports `WIDTH / HEIGHT` (`360 / 243`, roughly 1.48:1) as an
-  approximate television pixel aspect ratio.
-- **Sprite priority and power-on state:** sprite 0 drawn over sprites 1–3, initial external RAM fill
-  (`0x00` by default), and initial 8244 registers (`0x00`) are guesses.
-- **Sound edge cases:** switching from noise back to tone leaves the top 8 shift-register bits as
-  they were, and the 24-bit service flag is latched even while `$A0.2` is clear ([sound](hw/sound.md#what-is-not-known)).
-- **BIOS:** games that read raw bytes out of `$000–$3FF` as data see our BIOS rather than the
-  original ROM, and a few routines take 2 cycles longer than the original because of the jump into
-  our second BIOS bank ([the BIOS](hw/bios.md)).
+- **Add-on hardware:** writes to external RAM addresses `$80..$FF` (where *The Voice* sits when
+  attached) are ignored and reads return `$FF`.
+- **Palette voltages:** the 16 RGB entries (`crates/odemu-core/src/palette.rs`) use `$AA` for
+  active channels and `+$55` for bright, matching Dan Boris's color names rather than measured
+  analog composite voltages.
+- **Aspect ratio:** the standalone app reports `WIDTH / HEIGHT` (`360 / 243`, ~1.48:1) as an
+  approximate television display aspect ratio.
+- **Sprite priority and power-on state:** sprite 0 drawn over sprites 1..3, initial external RAM
+  fill (`0x00` by default), and initial 8244 registers (`0x00`) are guesses.
+- **Sound edge cases:** switching from noise mode back to tone leaves the top 8 shift-register
+  bits unchanged, and the 24-bit service flag latches even while `$A0.2` is clear
+  ([Sound](hw/sound.md#what-is-not-known)).
+- **BIOS differences:** games that read raw bytes out of `$000..$3FF` as data see our BIOS rather
+  than the original ROM, and a few routines take 2 cycles longer due to jumping into our second
+  internal BIOS bank ([The BIOS](hw/bios.md)).

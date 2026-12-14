@@ -60,12 +60,12 @@ reports any boundary difference, hiding any value that could leak the original's
 
 Most games play sound through the BIOS's tune player (`$1A2`) or single-sound routine (`$04B`).
 `odemu-dev notes` stops a game where it invokes the BIOS note routine, tests each argument value
-observed from games from the same state, and listens to the 8244 output bit by bit — recording
+observed from games from the same state, and listens to the 8244 output bit by bit, recording
 silence, noise or tone, shift pattern, rate, volume, and frame duration. From those observations,
 `tools/sound-area.py` builds our sound and tune page (`$300–$3FF`) as source code with comments
 documenting every heard sound ([the BIOS](hw/bios.md#sound)).
 
-Because game arguments overlap — a sound index can point into the middle of a tune — every shared
+Because game arguments overlap (a sound index can point into the middle of a tune), every shared
 byte had to match every context in which it is heard. Where our own entry-point trampolines must sit
 at fixed addresses, nearby unused offsets differ.
 

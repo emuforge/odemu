@@ -63,9 +63,9 @@ Measured in MAME and documented in Dan Boris (sections 4.0, 4.6):
 | 1 | `1`: `$A4`/`$A5` follow the beam; `1 -> 0` latches them | Mirrors `$A0.1` |
 | 2 | Sound 24-bit service `/INT` enable | `1` if sound needs service and `$A0.2 = 1` |
 | 3 | Enable grid display (blocks `$C0–$FF` writes) | `1` if V-blank has occurred since last `$A1` read |
-| 5 | Enable foreground display (blocks `$00–$9F` writes) | — |
-| 6 | Draw grid crossing dots | — |
-| 7 | Fill boxes to the right of active vertical grid bars | — |
+| 5 | Enable foreground display (blocks `$00-$9F` writes) | - |
+| 6 | Draw grid crossing dots | - |
+| 7 | Fill boxes to the right of active vertical grid bars | - |
 
 Dan Boris's section 4.6 describes `$A0.1` with the opposite polarity, and section 4.6 lists `$A0.0`
 as an H-blank interrupt enable. Closed-box probes in MAME and real games confirm that `$A0.1 = 1`

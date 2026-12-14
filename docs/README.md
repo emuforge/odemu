@@ -1,11 +1,34 @@
 # odemu
 
-A Magnavox Odyssey 2 and Philips Videopac emulator in Rust, part of [emuforge](https://emuforge.org),
-written from scratch. These pages are for people who build it and work on it.
+odemu is a Magnavox Odyssey 2 and Philips Videopac G7000 emulator core written in pure Rust. It
+opens cartridge images directly: no console BIOS dump is required because odemu includes our own
+built-in 8048 BIOS replacement and 64-character ROM.
 
-- [Status](status.md): what works today and what does not
-- [Features](features.md): the base and the console's hardware
-- [Architecture](architecture.md): how the crates fit together and how parts talk
-- [The hardware](hw/README.md): a page for each part of the console
-- [Development](development.md): how to build, check, test, and run the lab
-- [How it was made](how-it-was-made.md): who decided what, the sources, and how the BIOS and 8244 were built
+These pages are built from the `docs/` folder of [the repository](https://github.com/emuforge/odemu)
+at `main`. Per-game test results live in the
+[compatibility database](https://emuforge.org/emulators/odemu/compatibility/), never in these pages.
+
+## Using and building
+
+- **[Using odemu](using.md)**: running games, membrane keyboard and joystick controls, virtual on-screen keyboard, menu settings, extras, savestates, and platform notes.
+- **[Status](status.md)**: what subsystems and apps are implemented, commandments remaining, and known gaps.
+- **[Features](features.md)**: emuforge base features, Odyssey 2 / Videopac hardware coverage, and optional extras.
+- **[Development](development.md)**: building, `tools/check.sh`, `odemu-dev`, `odemu-lab`, hardware probes, and BIOS boundary watching.
+- **[Releasing](releasing.md)**: CI workflows, published artifacts for each platform, and local release builds.
+- **[Releases](releases.md)**: versioned release notes starting from the `0.1.0` alpha baseline.
+
+## Design
+
+- **[Architecture](architecture.md)**: crates, clocks, memory/port maps, subsystem interactions, lazy beam rendering, and walkthroughs.
+- **[Savestates](savestates.md)**: `forge-state` file envelope, ordered section table (`ODCO`, `MC48`, `BUS `, `8244`), and version migration rules.
+- **[How it was made](how-it-was-made.md)**: owner decisions, agent work, closed-box 8244/8245 probes, BIOS construction, and caveats.
+
+## Hardware and formats
+
+- **[The hardware](hw/README.md)**: system map linking [CPU, memory, and ports](hw/memory.md),
+  [The video chip (8244/8245)](hw/vdc.md), [Sound](hw/sound.md), [Cartridges](hw/cartridges.md),
+  [Keyboard and joysticks](hw/input.md), and [The BIOS](hw/bios.md).
+
+odemu is our own implementation written from public hardware documentation and closed-box
+measurements under the Mozilla Public License 2.0 (`MPL-2.0`). Full credits are in
+[Attribution](../ATTRIBUTION.md). No game or original BIOS ROM bytes are included.

@@ -18,7 +18,11 @@ how it is tested with
 work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
 
 - `docs/status.md` says what works, `docs/features.md` which features there are,
-  and `ROADMAP.md` what comes next. Keep them true.
+  and `ROADMAP.md` what comes next. Keep all of `docs/` (`overview.md`, `README.md`,
+  `using.md`, `status.md`, `features.md`, `development.md`, `releasing.md`, `releases.md`,
+  `architecture.md`, `savestates.md`, `how-it-was-made.md`, and `hw/*.md`) in sync with
+  code changes in the same piece of work, and update `docs/releases.md` on `main` before
+  cutting any version tag.
 - `ATTRIBUTION.md` names the documents and measurements odemu rests on. Do not
   read the source code of any other Odyssey², Videopac, 8048, or 8244/8245
   emulator.
