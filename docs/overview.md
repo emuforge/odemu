@@ -28,6 +28,11 @@ measurements of our own test programs (`tools/probe/`) against 8244 and 8245 beh
 - **Reusable Intel 8048 CPU crate (`forge-mcs48`):** shared in `forge` alongside a full 48-key
   host keyboard mapping, `L2`-held on-screen virtual membrane keyboard, live controller swap,
   phosphor frame-mix flicker reduction, and overscan crop ([Using odemu](using.md)).
+- **Fast, bit-exact core:** lazy scanline rasterization, O(1) interrupt prediction, and
+  division-free VDC timing cut headless frame times by 73.8% (3.81x geometric mean speedup across
+  12 NTSC titles on an AMD Ryzen 9 5950X, verified bit-identical across NTSC and PAL frames and
+  savestate reloads; headless numbers exclude window and audio backend overhead)
+  ([Performance](performance.md)).
 - **Cross-platform builds and cores:** standalone apps for Linux (x86-64/arm64, glibc/musl),
   universal macOS, Windows x86-64, Android arm64, and iOS arm64; dual-export libretro + `forge-c`
   core libraries; zero-import WebAssembly (`wasm32`); plus `odemu-lab` and `odemu-dev`

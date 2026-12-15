@@ -20,6 +20,7 @@ at `main`. Per-game test results live in the
 ## Design
 
 - **[Architecture](architecture.md)**: crates, clocks, memory/port maps, subsystem interactions, lazy beam rendering, and walkthroughs.
+- **[Performance](performance.md)**: bit-exact optimization rounds, invariant proofs, verification, and measured frame times.
 - **[Savestates](savestates.md)**: `forge-state` file envelope, ordered section table (`ODCO`, `MC48`, `BUS `, `8244`), and version migration rules.
 - **[How it was made](how-it-was-made.md)**: owner decisions, agent work, closed-box 8244/8245 probes, BIOS construction, and caveats.
 

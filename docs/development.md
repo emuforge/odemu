@@ -71,7 +71,8 @@ cargo run --release -p odemu-dev -- charset /tmp/o2chars.bin
 `--plays` applies deterministic keyboard (`1`) and joystick inputs, `--hold F:NAMES` holds
 joystick directions (`up`, `down`, `left`, `right`, `fire`, `2up`..`2fire`) or keyboard keys
 across frame spans (semicolon-separated), and `--pal` selects the PAL 8245 Videopac machine.
-`verify`, `core`, `reload`, and JSON output from `run` match forge's `tools/builds.py`.
+`verify`, `core`, `reload`, and JSON output from `run` match forge's `tools/builds.py`
+([Performance](performance.md)).
 
 ## Watching the original BIOS
 
