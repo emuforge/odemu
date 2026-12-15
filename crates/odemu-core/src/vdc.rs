@@ -127,6 +127,11 @@ pub mod object {
     pub const CHARACTER: u8 = 0x80;
 }
 
+/// Tick offsets within a scanline where audio samples are emitted (`SAMPLES_PER_LINE == 3`).
+const SAMPLE_OFFSETS_NTSC: [u64; 3] = [152, 304, 455];
+/// PAL scanline sample offsets (`line_ticks == 456`).
+const SAMPLE_OFFSETS_PAL: [u64; 3] = [152, 304, 456];
+
 /// The chip.
 #[derive(Clone, Debug)]
 pub struct Vdc {
@@ -137,6 +142,12 @@ pub struct Vdc {
     pub picture: Vec<u8>,
     /// The time, in ticks since power on, up to which the chip has run.
     now: u64,
+    /// The tick where the current scanline started (`now - now % line_ticks`).
+    line_start: u64,
+    /// The first V-blank tick strictly greater than `now`.
+    next_vblank_tick: u64,
+    /// Audio sample slot within the current scanline (`0..3`).
+    sample_slot: u8,
     /// The line being drawn, counted from the start of the picture.
     line: u64,
     /// The V-blank flag of the status register, and the interrupt: set where V-blank begins, and
@@ -164,11 +175,15 @@ impl Vdc {
     /// The chip at power on (guess: all registers 0).
     #[must_use]
     pub fn new(video: Video) -> Self {
+        let line_ticks = video.timing().1;
         Self {
             video,
             regs: [0; 256],
             picture: vec![0; WIDTH * HEIGHT],
             now: 0,
+            line_start: 0,
+            next_vblank_tick: VBLANK_LINE * line_ticks,
+            sample_slot: 0,
             line: 0,
             vblank_flag: false,
             collided: 0,
@@ -181,10 +196,28 @@ impl Vdc {
         }
     }
 
+    /// Recomputes incremental timing caches from `self.now` after loading a savestate.
+    fn sync_timing(&mut self) {
+        let (_, line_ticks, frame_lines) = self.video.timing();
+        let frame_ticks = line_ticks * frame_lines;
+        let dot = self.now % line_ticks;
+        self.line_start = self.now - dot;
+        self.sample_slot = ((dot * SAMPLES_PER_LINE) / line_ticks) as u8;
+        let frame_start = self.now - self.now % frame_ticks;
+        let vb = frame_start + VBLANK_LINE * line_ticks;
+        self.next_vblank_tick = if vb > self.now { vb } else { vb + frame_ticks };
+    }
+
     /// Which chip it is.
     #[must_use]
     pub fn video(&self) -> Video {
         self.video
+    }
+
+    /// Whether the external luminance boost (port 1 bit 7 low) is active.
+    #[must_use]
+    pub fn luminance(&self) -> bool {
+        self.luminance
     }
 
     /// Sets the external luminance boost (port 1 bit 7 low).
@@ -200,51 +233,55 @@ impl Vdc {
         self.video.timing().2
     }
 
+    const fn sample_offsets(&self) -> [u64; 3] {
+        match self.video {
+            Video::Ntsc => SAMPLE_OFFSETS_NTSC,
+            Video::Pal => SAMPLE_OFFSETS_PAL,
+        }
+    }
+
     /// The tick within the current line.
+    #[inline]
     fn dot(&self) -> u64 {
-        self.now % self.line_ticks()
+        self.now - self.line_start
     }
 
     /// Runs the chip to tick `to`: each line that ends on the way is drawn, audio samples are
     /// emitted at [`SAMPLES_PER_LINE`] per line, and V-blank begins.
     pub fn run_to(&mut self, to: u64) {
-        let line_ticks = self.line_ticks();
+        if self.now >= to {
+            return;
+        }
+        let (_, line_ticks, frame_lines) = self.video.timing();
+        let frame_ticks = line_ticks * frame_lines;
+        let offsets = self.sample_offsets();
         while self.now < to {
-            let line_start = self.now - self.now % line_ticks;
-            let line_end = line_start + line_ticks;
-            let cur_slot = ((self.now - line_start) * SAMPLES_PER_LINE) / line_ticks;
-            let next_sample = line_start + ((cur_slot + 1) * line_ticks).div_ceil(SAMPLES_PER_LINE);
-            let step_to = to.min(line_end).min(next_sample);
-            let vblank = self.vblank_at();
-            if self.now < vblank && vblank <= step_to {
-                self.vblank_flag = true;
-                self.frame_done = true;
-                self.frames += 1;
-            }
-            let old_slot = ((self.now - line_start) * SAMPLES_PER_LINE) / line_ticks;
-            let new_slot = ((step_to - line_start) * SAMPLES_PER_LINE) / line_ticks;
-            self.now = step_to;
-            if step_to < line_end {
+            let slot = usize::from(self.sample_slot);
+            let next_event = self.line_start + offsets[slot];
+            if to < next_event {
+                self.now = to;
                 self.draw_to(self.beam_x(self.dot()));
-                for _ in old_slot..new_slot {
-                    self.sound.sample();
-                }
+                break;
+            }
+            self.now = next_event;
+            if slot < 2 {
+                self.sample_slot += 1;
+                self.draw_to(self.beam_x(self.dot()));
+                self.sound.sample();
             } else {
+                if self.now == self.next_vblank_tick {
+                    self.vblank_flag = true;
+                    self.frame_done = true;
+                    self.frames += 1;
+                    self.next_vblank_tick += frame_ticks;
+                }
                 self.draw_to(WIDTH);
                 self.end_line();
-                for _ in old_slot..new_slot {
-                    self.sound.sample();
-                }
+                self.sound.sample();
+                self.line_start = next_event;
+                self.sample_slot = 0;
             }
         }
-    }
-
-    /// The tick of the next V-blank at or after now: where line [`VBLANK_LINE`] begins.
-    fn vblank_at(&self) -> u64 {
-        let frame = self.line_ticks() * self.frame_lines();
-        let start = self.now - self.now % frame;
-        let at = start + VBLANK_LINE * self.line_ticks();
-        if at >= self.now { at } else { at + frame }
     }
 
     /// The row that the current line draws: line `y + 1` draws row `y` (measured: a write to $A3
@@ -255,8 +292,11 @@ impl Vdc {
 
     /// The dot of the row that the beam is at, `dot` ticks into the line: the row is drawn from
     /// 4 456ths of the line on (measured, as for [`Vdc::row`]).
+    ///
+    /// For `0 <= dot < line_ticks` (both 455 and 456), `dot * 456 / line_ticks == dot`.
+    #[inline]
     fn beam_x(&self, dot: u64) -> usize {
-        ((dot * 456 / self.line_ticks()).saturating_sub(4) as usize).min(WIDTH)
+        (dot.saturating_sub(4) as usize).min(WIDTH)
     }
 
     /// Draws the current row up to dot `x`.
@@ -286,8 +326,7 @@ impl Vdc {
     /// The tick at which the next frame ends: where line [`VBLANK_LINE`] begins.
     #[must_use]
     pub fn next_frame_end(&self) -> u64 {
-        let at = self.vblank_at();
-        if at > self.now { at } else { at + self.line_ticks() * self.frame_lines() }
+        self.next_vblank_tick
     }
 
     /// The `/INT` line: true while an interrupt is held low (level-sensitive, cleared by reading
@@ -296,6 +335,26 @@ impl Vdc {
     pub fn int(&self) -> bool {
         self.vblank_flag
             || (self.regs[0xA0] & control::SOUND_IRQ != 0 && self.sound.needs_service())
+    }
+
+    /// Whether `/INT` is low at tick `tick` (at or after `self.now`), without advancing the chip.
+    #[inline]
+    #[must_use]
+    pub fn int_at(&self, tick: u64) -> bool {
+        if self.vblank_flag || tick >= self.next_vblank_tick {
+            return true;
+        }
+        if self.regs[0xA0] & control::SOUND_IRQ != 0 {
+            if self.sound.needs_service() {
+                return true;
+            }
+            let lines = self.sound.lines_until_service();
+            let at = self.line_start.saturating_add(lines.saturating_mul(self.line_ticks()));
+            if tick >= at {
+                return true;
+            }
+        }
+        false
     }
 
     /// `T1`, high in H-blank and low while the beam draws (measured in MAME).
@@ -337,7 +396,7 @@ impl Vdc {
     /// The beam's position as `$A4` (Y) and `$A5` (X) give it: line number and half-dot X
     /// (measured in MAME: `$A4 = 0xF3` at V-blank, `$A5` wraps at 228 per line).
     fn beam(&self) -> (u8, u8) {
-        let x = (self.dot() * 456 / self.line_ticks()) as i64 / 2 - i64::from(X0 / 2);
+        let x = self.dot() as i64 / 2 - i64::from(X0 / 2);
         (self.line as u8, x.clamp(0, 255) as u8)
     }
 
@@ -587,6 +646,7 @@ impl Stateful for Vdc {
             self.drawn.state(io);
             self.sound.state(io);
         });
+        self.sync_timing();
     }
 }
 
@@ -699,5 +759,65 @@ mod tests {
         vdc.set_luminance(true);
         vdc.run_to(3 * vdc.line_ticks());
         assert_eq!(vdc.picture[WIDTH], 15);
+    }
+
+    #[test]
+    fn incremental_sample_slots_and_beam_x_match_division_formula() {
+        for video in [Video::Ntsc, Video::Pal] {
+            let vdc = Vdc::new(video);
+            let line_ticks = vdc.line_ticks();
+            let offsets = vdc.sample_offsets();
+            for dot in 0..line_ticks {
+                let slot = ((dot * SAMPLES_PER_LINE) / line_ticks) as usize;
+                let expected_next = ((slot as u64 + 1) * line_ticks).div_ceil(SAMPLES_PER_LINE);
+                assert_eq!(offsets[slot], expected_next, "{video:?} dot {dot}");
+                let expected_bx = ((dot * 456 / line_ticks).saturating_sub(4) as usize).min(WIDTH);
+                assert_eq!(vdc.beam_x(dot), expected_bx, "{video:?} beam_x dot {dot}");
+            }
+        }
+    }
+
+    #[test]
+    fn int_at_agrees_with_stepping_for_vblank_and_sound_irq() {
+        for video in [Video::Ntsc, Video::Pal] {
+            let line_ticks = video.timing().1;
+            let frame_ticks = line_ticks * video.timing().2;
+            for sound_irq in [false, true] {
+                for fast in [false, true] {
+                    let mut vdc = Vdc::new(video);
+                    vdc.write(0xA0, if sound_irq { control::SOUND_IRQ } else { 0 });
+                    vdc.write(0xAA, if fast { crate::sound::bits::FAST } else { 0 });
+                    // Advance to an arbitrary mid-line tick across several frames.
+                    for start in
+                        [0, 17, 152, 304, 454, VBLANK_LINE * line_ticks - 5, frame_ticks + 77]
+                    {
+                        vdc.run_to(start);
+                        // Clear any latched flags so we test future prediction from `start`.
+                        let _ = vdc.read(0xA1);
+                        for delta in [
+                            0,
+                            1,
+                            10,
+                            line_ticks - 1,
+                            line_ticks,
+                            line_ticks * 4,
+                            line_ticks * 96,
+                            line_ticks * 243,
+                            frame_ticks,
+                        ] {
+                            let target = vdc.now + delta;
+                            let predicted = vdc.int_at(target);
+                            let mut stepped = vdc.clone();
+                            stepped.run_to(target);
+                            assert_eq!(
+                                predicted,
+                                stepped.int(),
+                                "{video:?} sound_irq={sound_irq} fast={fast} start={start} target={target}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

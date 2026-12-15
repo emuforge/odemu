@@ -65,6 +65,18 @@ impl Sound {
         self.service
     }
 
+    /// Scanlines (`tick_line` calls) from now until `service` becomes true (0 if already set).
+    #[must_use]
+    pub fn lines_until_service(&self) -> u64 {
+        if self.service {
+            return 0;
+        }
+        let period = if self.control & bits::FAST != 0 { 4u64 } else { 16u64 };
+        let first = period.saturating_sub(u64::from(self.lines)).max(1);
+        let remaining_steps = u64::from(23u8.wrapping_sub(self.played));
+        first + remaining_steps * period
+    }
+
     /// For developers' measurements: the lines played of the current bit, so that a tool can
     /// tell where the next bit begins.
     #[must_use]
@@ -173,5 +185,36 @@ mod tests {
         sound.write(0xAA, 0x0F);
         sound.sample();
         assert_eq!(sound.samples.last().copied(), Some(0));
+    }
+
+    #[test]
+    fn lines_until_service_matches_exact_tick_line_count() {
+        for fast in [false, true] {
+            for start_lines in [0u8, 1, 3, 4, 10, 15] {
+                for start_played in [0u8, 1, 12, 22, 23] {
+                    let mut sound = Sound {
+                        control: if fast { bits::FAST } else { 0 },
+                        lines: start_lines,
+                        played: start_played,
+                        ..Sound::default()
+                    };
+                    let expected = sound.lines_until_service();
+                    assert!(expected > 0);
+                    for i in 1..expected {
+                        sound.tick_line();
+                        assert!(
+                            !sound.needs_service(),
+                            "fast={fast} lines={start_lines} played={start_played} early at {i}/{expected}"
+                        );
+                    }
+                    sound.tick_line();
+                    assert!(
+                        sound.needs_service(),
+                        "fast={fast} lines={start_lines} played={start_played} missed at {expected}"
+                    );
+                    assert_eq!(sound.lines_until_service(), 0);
+                }
+            }
+        }
     }
 }
