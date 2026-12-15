@@ -222,7 +222,10 @@ impl Vdc {
 
     /// Sets the external luminance boost (port 1 bit 7 low).
     pub fn set_luminance(&mut self, on: bool) {
-        self.luminance = on;
+        if self.luminance != on {
+            self.flush_line();
+            self.luminance = on;
+        }
     }
 
     fn line_ticks(&self) -> u64 {
@@ -246,9 +249,16 @@ impl Vdc {
         self.now - self.line_start
     }
 
-    /// Runs the chip to tick `to`: each line that ends on the way is drawn, audio samples are
-    /// emitted at [`SAMPLES_PER_LINE`] per line, and V-blank begins.
-    pub fn run_to(&mut self, to: u64) {
+    /// Flushes any undrawn pixels on the current scanline up to the beam's current X position.
+    #[inline]
+    fn flush_line(&mut self) {
+        self.draw_to(self.beam_x(self.dot()));
+    }
+
+    /// Advances timing, V-blank, completed scanlines, and audio samples up to tick `to` without
+    /// rasterizing partial mid-line spans (which are flushed lazily on video/collision writes,
+    /// luminance toggles, `$A2` collision reads, and [`Vdc::run_to`]).
+    pub(crate) fn advance_to(&mut self, to: u64) {
         if self.now >= to {
             return;
         }
@@ -256,17 +266,34 @@ impl Vdc {
         let frame_ticks = line_ticks * frame_lines;
         let offsets = self.sample_offsets();
         while self.now < to {
+            if self.sample_slot == 0 {
+                let line_end = self.line_start + line_ticks;
+                if to >= line_end {
+                    self.sound.sample();
+                    self.sound.sample();
+                    self.now = line_end;
+                    if line_end == self.next_vblank_tick {
+                        self.vblank_flag = true;
+                        self.frame_done = true;
+                        self.frames += 1;
+                        self.next_vblank_tick += frame_ticks;
+                    }
+                    self.draw_to(WIDTH);
+                    self.end_line();
+                    self.sound.sample();
+                    self.line_start = line_end;
+                    continue;
+                }
+            }
             let slot = usize::from(self.sample_slot);
             let next_event = self.line_start + offsets[slot];
             if to < next_event {
                 self.now = to;
-                self.draw_to(self.beam_x(self.dot()));
                 break;
             }
             self.now = next_event;
             if slot < 2 {
                 self.sample_slot += 1;
-                self.draw_to(self.beam_x(self.dot()));
                 self.sound.sample();
             } else {
                 if self.now == self.next_vblank_tick {
@@ -282,6 +309,14 @@ impl Vdc {
                 self.sample_slot = 0;
             }
         }
+    }
+
+    /// Runs the chip to tick `to`: each line that ends on the way is drawn, audio samples are
+    /// emitted at [`SAMPLES_PER_LINE`] per line, V-blank begins, and the current scanline is
+    /// flushed up to the beam's X position.
+    pub fn run_to(&mut self, to: u64) {
+        self.advance_to(to);
+        self.flush_line();
     }
 
     /// The row that the current line draws: line `y + 1` draws row `y` (measured: a write to $A3
@@ -416,7 +451,10 @@ impl Vdc {
                 self.vblank_flag = false;
                 status
             }
-            0xA2 => std::mem::take(&mut self.collided),
+            0xA2 => {
+                self.flush_line();
+                std::mem::take(&mut self.collided)
+            }
             0xA4 | 0xA5 => {
                 let (y, x) =
                     if self.regs[0xA0] & control::LATCH != 0 { self.beam() } else { self.latched };
@@ -444,10 +482,25 @@ impl Vdc {
                 if value & control::LATCH == 0 && control & control::LATCH != 0 {
                     self.latched = self.beam();
                 }
+                if (value ^ control)
+                    & (control::GRID | control::FOREGROUND | control::DOTS | control::FILL)
+                    != 0
+                {
+                    self.flush_line();
+                }
             }
             // Writing $A2 selects which objects are watched without clearing recorded collisions
             // (measured in MAME).
-            0xA2 => {}
+            0xA2 => {
+                if self.regs[0xA2] != value {
+                    self.flush_line();
+                }
+            }
+            0xA3 => {
+                if self.regs[0xA3] != value {
+                    self.flush_line();
+                }
+            }
             // A quad's Y and X are one register each, shared by its four characters; Y masks bit 0
             // (measured in MAME).
             0x40..=0x7F if address & 2 == 0 => {
@@ -466,53 +519,73 @@ impl Vdc {
 
     /// Draws dots `x0` to `x1` of the picture's row `y` with the registers as they are now.
     fn draw_span(&mut self, y: usize, x0: usize, x1: usize) {
+        let control = self.regs[0xA0];
+        if control & (control::GRID | control::DOTS | control::FOREGROUND) == 0 {
+            let color = self.regs[0xA3];
+            let lum = if self.luminance { 8 } else { 0 };
+            let bg = crate::palette::background((color >> 3) & 7) | lum;
+            self.picture[y * WIDTH + x0..y * WIDTH + x1].fill(bg);
+            return;
+        }
+        if self.regs[0xA2] != 0 {
+            self.draw_span_inner::<true>(y, x0, x1);
+        } else {
+            self.draw_span_inner::<false>(y, x0, x1);
+        }
+    }
+
+    fn draw_span_inner<const COLLISIONS: bool>(&mut self, y: usize, x0: usize, x1: usize) {
         let regs = &self.regs;
         let control = regs[0xA0];
         let color = regs[0xA3];
         let lum = if self.luminance { 8 } else { 0 };
-        let mut colour = [crate::palette::background((color >> 3) & 7) | lum; WIDTH];
-        // Which objects are at each dot, for the collisions.
+        let bg = crate::palette::background((color >> 3) & 7) | lum;
+        let row_pic = &mut self.picture[y * WIDTH..y * WIDTH + WIDTH];
+        row_pic[x0..x1].fill(bg);
+        // Which objects are at each dot, for the collisions (elided when COLLISIONS is false).
         let mut objects = [0u8; WIDTH];
         let grid_colour = crate::palette::grid(color & 7, color & 0x40 != 0) | lum;
-        let put = |x: i32,
-                   w: i32,
-                   c: u8,
-                   what: u8,
-                   colour: &mut [u8; WIDTH],
-                   objects: &mut [u8; WIDTH]| {
-            for x in x.max(0)..(x + w).min(WIDTH as i32) {
-                colour[x as usize] = c;
-                objects[x as usize] |= what;
-            }
-        };
-        let yi = y as i32;
-        // The grid: 10 vertical lines 32 dots apart, 4 wide, and 9 horizontal ones 24 lines
-        // apart, 3 high, from (26, 24) (measured).
-        if control & (control::GRID | control::DOTS) != 0 {
-            let row = (yi - 24).div_euclid(24);
-            let in_row = (yi - 24).rem_euclid(24);
-            if control & control::GRID != 0 {
-                if (0..8).contains(&row) {
-                    for i in 0..10 {
-                        if regs[0xE0 + i] & (1 << row) != 0 {
-                            let x = 26 + 32 * i as i32;
-                            if control & control::FILL != 0 {
-                                // The box from the line up to the next line (measured).
-                                put(
-                                    x,
-                                    32,
-                                    grid_colour,
-                                    object::VERTICAL,
-                                    &mut colour,
-                                    &mut objects,
-                                );
-                            } else {
-                                put(x, 4, grid_colour, object::VERTICAL, &mut colour, &mut objects);
-                            }
+        let x0_i32 = x0 as i32;
+        let x1_i32 = x1 as i32;
+        let put =
+            |x: i32, w: i32, c: u8, what: u8, row_pic: &mut [u8], objects: &mut [u8; WIDTH]| {
+                let start = x.max(x0_i32);
+                let end = (x + w).min(x1_i32);
+                if start < end {
+                    let s = start as usize;
+                    let e = end as usize;
+                    row_pic[s..e].fill(c);
+                    if COLLISIONS {
+                        for slot in &mut objects[s..e] {
+                            *slot |= what;
                         }
                     }
                 }
-                if (0..=8).contains(&row) && in_row < 3 {
+            };
+        let yi = y as i32;
+        // The grid: 10 vertical lines 32 dots apart, 4 wide, and 9 horizontal ones 24 lines
+        // apart, 3 high, from (26, 24) (measured). Only rows 24..219 can intersect any segment.
+        if control & (control::GRID | control::DOTS) != 0 && (24..219).contains(&yi) {
+            let gy = (yi - 24) as usize;
+            let row = gy / 24;
+            let in_row = gy % 24;
+            if control & control::GRID != 0 {
+                if row < 8 {
+                    let w = if control & control::FILL != 0 { 32 } else { 4 };
+                    for i in 0..10 {
+                        if regs[0xE0 + i] & (1 << row) != 0 {
+                            put(
+                                26 + 32 * i as i32,
+                                w,
+                                grid_colour,
+                                object::VERTICAL,
+                                row_pic,
+                                &mut objects,
+                            );
+                        }
+                    }
+                }
+                if in_row < 3 {
                     for c in 0..9 {
                         let on = if row < 8 {
                             regs[0xC0 + c] & (1 << row) != 0
@@ -525,57 +598,65 @@ impl Vdc {
                                 36,
                                 grid_colour,
                                 object::HORIZONTAL,
-                                &mut colour,
+                                row_pic,
                                 &mut objects,
                             );
                         }
                     }
                 }
             }
-            if control & control::DOTS != 0 && (0..=8).contains(&row) && in_row < 3 {
+            if control & control::DOTS != 0 && in_row < 3 {
                 for i in 0..10 {
-                    put(26 + 32 * i, 4, grid_colour, object::HORIZONTAL, &mut colour, &mut objects);
+                    put(26 + 32 * i, 4, grid_colour, object::HORIZONTAL, row_pic, &mut objects);
                 }
             }
         }
         if control & control::FOREGROUND != 0 {
             // Characters: 12 single ones at $10, then 4 quads of 4 at $40, which take their Y and X
             // from their last character, 16 steps of X apart (measured).
-            let character = |base: usize,
-                             cy: u8,
-                             cx: i32,
-                             colour: &mut [u8; WIDTH],
-                             objects: &mut [u8; WIDTH]| {
-                let top = i32::from(cy & 0xFE);
-                if yi < top {
-                    return;
-                }
-                let pointer = u16::from(regs[base + 2]) | (u16::from(regs[base + 3] & 1) << 8);
-                // The row of the set at a line is the pointer plus half the line; the character
-                // ends before a row whose low 3 bits are 7 (measured).
-                let start = (pointer + u16::from(cy & 0xFE) / 2) & 0x1FF;
-                let at = (pointer + (y as u16) / 2) & 0x1FF;
-                let rows = 7 - (start & 7);
-                if (yi - top) / 2 >= i32::from(rows) {
-                    return;
-                }
-                let bits = CHARSET[usize::from(at)];
-                let c = crate::palette::object((regs[base + 3] >> 1) & 7);
-                for b in 0..8 {
-                    if bits & (0x80 >> b) != 0 {
-                        put(X0 + 2 * cx + 2 * b, 2, c, object::CHARACTER, colour, objects);
+            let character =
+                |base: usize, cy: u8, cx: i32, row_pic: &mut [u8], objects: &mut [u8; WIDTH]| {
+                    let x_start = X0 + 2 * cx;
+                    if x_start >= x1_i32 || x_start + 16 <= x0_i32 {
+                        return;
                     }
-                }
-            };
+                    let top = i32::from(cy & 0xFE);
+                    if yi < top {
+                        return;
+                    }
+                    let pointer = u16::from(regs[base + 2]) | (u16::from(regs[base + 3] & 1) << 8);
+                    // The row of the set at a line is the pointer plus half the line; the character
+                    // ends before a row whose low 3 bits are 7 (measured).
+                    let start = (pointer + u16::from(cy & 0xFE) / 2) & 0x1FF;
+                    let rows = 7 - (start & 7);
+                    if (yi - top) / 2 >= i32::from(rows) {
+                        return;
+                    }
+                    let at = (pointer + (y as u16) / 2) & 0x1FF;
+                    let bits = CHARSET[usize::from(at)];
+                    if bits == 0 {
+                        return;
+                    }
+                    let c = crate::palette::object((regs[base + 3] >> 1) & 7);
+                    for b in 0..8 {
+                        if bits & (0x80 >> b) != 0 {
+                            put(x_start + 2 * b, 2, c, object::CHARACTER, row_pic, objects);
+                        }
+                    }
+                };
             for i in 0..12 {
                 let base = 0x10 + 4 * i;
-                character(base, regs[base], i32::from(regs[base + 1]), &mut colour, &mut objects);
+                character(base, regs[base], i32::from(regs[base + 1]), row_pic, &mut objects);
             }
             for q in 0..4 {
                 let base = 0x40 + 16 * q;
-                let (qy, qx) = (regs[base + 12], i32::from(regs[base + 13]));
+                let qy = regs[base + 12];
+                if yi < i32::from(qy & 0xFE) {
+                    continue;
+                }
+                let qx = i32::from(regs[base + 13]);
                 for k in 0..4 {
-                    character(base + 4 * k, qy, qx + 16 * k as i32, &mut colour, &mut objects);
+                    character(base + 4 * k, qy, qx + 16 * k as i32, row_pic, &mut objects);
                 }
             }
             // Sprites, over the characters, sprite 0 over the others (guess for their order).
@@ -583,36 +664,48 @@ impl Vdc {
                 let base = 4 * s;
                 let (sy, sx, attr) =
                     (i32::from(regs[base]), i32::from(regs[base + 1]), regs[base + 2]);
-                let size = if attr & 4 != 0 { 4 } else { 2 };
-                let row = (yi - sy).div_euclid(size);
-                if !(0..8).contains(&row) {
+                let dy = yi - sy;
+                if dy < 0 {
+                    continue;
+                }
+                let shift = if attr & 4 != 0 { 2 } else { 1 };
+                let row = dy >> shift;
+                if row >= 8 {
                     continue;
                 }
                 let bits = regs[0x80 + 8 * s + row as usize];
+                if bits == 0 {
+                    continue;
+                }
+                let size = 1i32 << shift;
                 let mut x = X0 + 2 * sx;
-                if attr & 1 != 0 || (attr & 2 != 0 && row % 2 == 0) {
+                if attr & 1 != 0 || (attr & 2 != 0 && row & 1 == 0) {
                     x += 1;
+                }
+                if x >= x1_i32 || x + 8 * size <= x0_i32 {
+                    continue;
                 }
                 let c = crate::palette::object((attr >> 3) & 7);
                 for b in 0..8 {
                     if bits & (1 << b) != 0 {
-                        put(x + size * b, size, c, object::SPRITE0 << s, &mut colour, &mut objects);
+                        put(x + size * b, size, c, object::SPRITE0 << s, row_pic, &mut objects);
                     }
                 }
             }
         }
         // Collisions: for every object bit enabled in `$A2` that shares a dot with another object,
         // record the other overlapping object bits (measured in MAME).
-        let chosen = regs[0xA2];
-        for &o in &objects[x0..x1] {
-            let mut active = o & chosen;
-            while active != 0 {
-                let i = active.trailing_zeros();
-                self.collided |= o & !(1 << i);
-                active &= active - 1;
+        if COLLISIONS {
+            let chosen = regs[0xA2];
+            for &o in &objects[x0..x1] {
+                let mut active = o & chosen;
+                while active != 0 {
+                    let i = active.trailing_zeros();
+                    self.collided |= o & !(1 << i);
+                    active &= active - 1;
+                }
             }
         }
-        self.picture[y * WIDTH + x0..y * WIDTH + x1].copy_from_slice(&colour[x0..x1]);
     }
 }
 
@@ -819,5 +912,115 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn lazy_midline_splits_match_eager_dot_stepping_for_color_luminance_and_collisions() {
+        let mut lazy = Vdc::new(Video::Ntsc);
+        let mut eager = Vdc::new(Video::Ntsc);
+        let line_ticks = lazy.line_ticks();
+
+        // Populate grid, characters, quads, and overlapping sprites.
+        for vdc in [&mut lazy, &mut eager] {
+            vdc.write(0xC0, 0xFF);
+            vdc.write(0xD0, 0x01);
+            vdc.write(0xE0, 0xFF);
+            vdc.write(0xE3, 0xFF);
+            vdc.write(0x10, 24);
+            vdc.write(0x11, 40);
+            vdc.write(0x12, 0x10);
+            vdc.write(0x13, 0x0E);
+            vdc.write(0x4C, 24);
+            vdc.write(0x4D, 60);
+            vdc.write(0x42, 0x18);
+            vdc.write(0x43, 0x06);
+            vdc.write(0x00, 24);
+            vdc.write(0x01, 40);
+            vdc.write(0x02, 0x0C); // double-size sprite overlapping char & grid
+            vdc.write(0x80, 0xFF);
+            vdc.write(0x04, 24);
+            vdc.write(0x05, 42);
+            vdc.write(0x06, 0x18);
+            vdc.write(0x88, 0xFF);
+            vdc.write(0xA3, 0x19);
+            vdc.write(0xA2, object::SPRITE0);
+            vdc.write(0xA0, control::GRID | control::DOTS | control::FOREGROUND);
+        }
+
+        // Advance through row 24 (line 25) with mid-line color, luminance, and $A2 changes.
+        let line25 = 25 * line_ticks;
+        let events: [(u64, u8); 5] = [
+            (line25 + 60, 0),  // $A3 color write
+            (line25 + 120, 1), // luminance toggle on
+            (line25 + 180, 2), // $A2 collision read
+            (line25 + 220, 3), // $A2 watch mask change
+            (line25 + 280, 4), // $A0 turn off foreground
+        ];
+
+        for &(tick, kind) in &events {
+            // Eager path steps one tick at a time via public run_to (flushing every tick).
+            while eager.now < tick {
+                eager.run_to(eager.now + 1);
+            }
+            // Lazy path jumps directly via advance_to.
+            lazy.advance_to(tick);
+            match kind {
+                0 => {
+                    eager.write(0xA3, 0x3A);
+                    lazy.write(0xA3, 0x3A);
+                }
+                1 => {
+                    eager.set_luminance(true);
+                    lazy.set_luminance(true);
+                }
+                2 => {
+                    assert_eq!(lazy.read(0xA2), eager.read(0xA2), "mid-line $A2 read");
+                }
+                3 => {
+                    eager.write(0xA2, object::SPRITE0 << 1);
+                    lazy.write(0xA2, object::SPRITE0 << 1);
+                }
+                _ => {
+                    eager.write(0xA0, control::GRID);
+                    lazy.write(0xA0, control::GRID);
+                }
+            }
+        }
+
+        let end = 27 * line_ticks + 73;
+        while eager.now < end {
+            eager.run_to(eager.now + 1);
+        }
+        lazy.run_to(end);
+
+        assert_eq!(lazy.picture, eager.picture);
+        assert_eq!(lazy.sound.samples, eager.sound.samples);
+        assert_eq!(lazy.read(0xA2), eager.read(0xA2));
+    }
+
+    #[test]
+    fn savestate_reload_restores_incremental_timing_caches() {
+        let mut a = Vdc::new(Video::Pal);
+        a.write(0xA0, control::SOUND_IRQ | control::GRID);
+        a.write(0xA3, 0x29);
+        a.run_to(240 * a.line_ticks() + 200);
+        let mut save = StateIo::save();
+        a.state(&mut save);
+        let bytes = save.into_bytes();
+
+        let mut b = Vdc::new(Video::Pal);
+        let mut load = StateIo::load(bytes);
+        b.state(&mut load);
+        assert!(load.failed().is_none());
+        a.sound.clear();
+        b.sound.clear();
+
+        let target = a.now + 350 * a.line_ticks() + 17;
+        a.run_to(target);
+        b.run_to(target);
+        assert_eq!(a.picture, b.picture);
+        assert_eq!(a.sound.samples, b.sound.samples);
+        assert_eq!(a.frames, b.frames);
+        assert_eq!(a.int(), b.int());
     }
 }

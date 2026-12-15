@@ -163,7 +163,7 @@ impl Bus {
     }
 
     fn catch_up(&mut self, at: u64) {
-        self.vdc.run_to(at * self.ticks);
+        self.vdc.advance_to(at * self.ticks);
     }
 
     /// What `MOVX` reaches: the 8244, the RAM, or both.
@@ -190,12 +190,12 @@ impl Bus {
 
 impl Bus {
     fn read_external_now(&mut self, address: u8, at: u64) -> u8 {
-        self.catch_up(at);
         let copy = self.p1 & p1::COPY != 0;
         let (vdc, ram) = self.targets();
         // Copy mode (P1.6 high) disables reads from the 8244 so a loop can read RAM or XROM
         // and write directly to the 8244 (used by Frogger with RAM and 4 in 1 Row with XROM).
         if vdc && !copy {
+            self.catch_up(at);
             return self.vdc.read(address);
         }
         if ram {
@@ -208,13 +208,14 @@ impl Bus {
     }
 
     fn write_external_now(&mut self, address: u8, value: u8, at: u64) {
-        self.catch_up(at);
         if self.p1 & (p1::COPY | p1::VDC | p1::RAM) == p1::COPY {
+            self.catch_up(at);
             self.vdc.write(address, value);
             return;
         }
         let (vdc, ram) = self.targets();
         if vdc {
+            self.catch_up(at);
             self.vdc.write(address, value);
         }
         // The Voice is at $80 to $FF when it is there; without it, those writes go nowhere.
@@ -285,10 +286,13 @@ impl forge_mcs48::Bus for Bus {
 
     fn output(&mut self, port: u8, value: u8, at: u64) {
         self.log(at, AccessKind::PortOut(port), value);
-        self.catch_up(at);
         if port == 1 {
             self.p1 = value;
-            self.vdc.set_luminance(value & 0x80 == 0);
+            let lum = value & 0x80 == 0;
+            if lum != self.vdc.luminance() {
+                self.catch_up(at);
+                self.vdc.set_luminance(lum);
+            }
         } else {
             self.p2 = value;
         }
@@ -297,7 +301,6 @@ impl forge_mcs48::Bus for Bus {
     /// The joysticks, with the keyboard scanner on and neither the 8244 nor the RAM: stick 0 when
     /// port 2's bits 0 to 2 are 0, stick 1 when they are 1 (Dan Boris, 1.2), low when held.
     fn bus_input(&mut self, at: u64) -> u8 {
-        self.catch_up(at);
         let value = if self.p1 & (p1::KEYBOARD | p1::VDC | p1::RAM) != p1::VDC | p1::RAM {
             0xFF
         } else {
@@ -330,7 +333,6 @@ impl forge_mcs48::Bus for Bus {
     }
 
     fn t1(&mut self, at: u64) -> bool {
-        self.catch_up(at);
         self.vdc.t1(at * self.ticks)
     }
 
@@ -339,8 +341,7 @@ impl forge_mcs48::Bus for Bus {
     }
 
     fn int(&mut self, at: u64) -> bool {
-        self.catch_up(at);
-        self.vdc.int()
+        self.vdc.int_at(at * self.ticks)
     }
 }
 
