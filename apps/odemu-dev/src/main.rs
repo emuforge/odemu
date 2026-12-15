@@ -18,7 +18,11 @@ use odemu_core::{Cartridge, Console, HEIGHT, Input, Settings, Video, WIDTH};
 const USAGE: &str = "\
 usage: odemu-dev COMMAND GAME [options]
 
-  run      runs the frames, and says how long they took and what the last picture's hash is
+  run      runs the frames, and says how long they took and what the last picture's hash is,
+           with us, the CPU time of a frame in microseconds, and ram, a hash of the RAM
+  verify   hashes of each frame's memory, picture, sound and state, 8 bytes each, to --out
+  core     a hash of each frame's memory and state, 8 bytes, to --out
+  reload   fails unless the game goes on the same after states are loaded in the middle
   shot     pictures after the frames --at (with commas), to --out-N.ppm
   wav      the sound of the frames, to the WAV file --out
   bios     what the game asks of the BIOS: each address below $400 that the cartridge calls or
@@ -58,6 +62,7 @@ usage: odemu-dev COMMAND GAME [options]
   --frames N      N frames (default 600)
   --at A,B,...    `shot`: after which frames
   --out PREFIX    where the pictures or the sound go (default: shot, or sound.wav)
+  --plays         buttons: key 1 and fire at first to pass SELECT GAME, then movement and fire
   --hold F:NAMES  from frame F on (F-G: up to frame G), these are held, with commas: up, down,
                   left, right, fire (stick 0), 2up ... 2fire (stick 1), or a key of the keyboard
                   (0-9, A-Z, space, enter, clear, yes, no, + - * / = . ?); several spans with ;
@@ -74,6 +79,7 @@ struct Options {
     at: Vec<usize>,
     out: Option<String>,
     holds: Vec<(usize, usize, Input)>,
+    plays: bool,
     video: Video,
     firmware: Option<String>,
     calls: usize,
@@ -144,8 +150,33 @@ fn parse_holds(text: &str) -> Result<Vec<(usize, usize, Input)>, String> {
     Ok(holds)
 }
 
-fn held(options: &Options, frame: usize) -> Input {
+fn plays(frame: usize) -> Input {
+    let at = frame % 240;
     let mut input = Input::default();
+    if frame < 1200 {
+        if (60..68).contains(&at) {
+            input.keys |= key("1").unwrap_or(0);
+        }
+        if (120..128).contains(&at) {
+            input.joysticks[0] |= stick::FIRE;
+        }
+        return input;
+    }
+    if at < 170 {
+        input.joysticks[0] |= stick::RIGHT;
+    } else if (180..200).contains(&at) {
+        input.joysticks[0] |= stick::UP;
+    } else if (200..220).contains(&at) {
+        input.joysticks[0] |= stick::LEFT;
+    }
+    if frame % 37 < 4 {
+        input.joysticks[0] |= stick::FIRE;
+    }
+    input
+}
+
+fn held(options: &Options, frame: usize) -> Input {
+    let mut input = if options.plays { plays(frame) } else { Input::default() };
     for (from, to, i) in &options.holds {
         if (*from..=*to).contains(&frame) {
             input.joysticks[0] |= i.joysticks[0];
@@ -162,6 +193,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         at: Vec::new(),
         out: None,
         holds: Vec::new(),
+        plays: false,
         video: Video::Ntsc,
         firmware: None,
         calls: 0,
@@ -266,6 +298,13 @@ fn parse(args: &[String]) -> Result<Options, String> {
                 o.video = Video::Pal;
                 i -= 1;
             }
+            "--plays" => {
+                o.plays = true;
+                i -= 1;
+            }
+            "--headless" => {
+                i -= 1;
+            }
             other => return Err(format!("unknown option {other}")),
         }
         i += 2;
@@ -333,6 +372,63 @@ fn hash(data: &[u8]) -> u64 {
     // FNV-1a: only to tell pictures apart.
     data.iter()
         .fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+fn hash_bytes(mut h: u64, data: &[u8]) -> u64 {
+    let (words, rest) = data.as_chunks::<8>();
+    for word in words {
+        h = (h ^ u64::from_le_bytes(*word)).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29);
+    }
+    rest.iter().fold(h, |h, &byte| (h ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3))
+}
+
+fn ram_hash(console: &Console) -> u64 {
+    let h = hash_bytes(1, &console.cpu.ram[..64]);
+    hash_bytes(h, &console.bus.ram)
+}
+
+fn cpu_time(start: Instant) -> f64 {
+    let ran = std::fs::read_to_string("/proc/thread-self/schedstat").ok();
+    let ran = ran.and_then(|text| text.split(' ').next()?.parse::<f64>().ok());
+    ran.map_or_else(|| start.elapsed().as_secs_f64(), |ns| ns / 1e9)
+}
+
+fn frame_hashes(console: &mut Console) -> [u64; 4] {
+    let sound: Vec<u8> = console.sound().iter().flat_map(|s| s.to_le_bytes()).collect();
+    let state = console.save_state();
+    [
+        ram_hash(console),
+        hash_bytes(1, console.picture()),
+        hash_bytes(1, &sound),
+        hash_bytes(1, &state),
+    ]
+}
+
+fn reload(first: &Console, options: &Options) -> Result<usize, String> {
+    let (mut old, mut other) = (first.clone(), first.clone());
+    let (mut frame, mut checked) = (1, 0);
+    while frame <= options.frames {
+        old.run_frame(held(options, frame));
+        frame += 1;
+        if frame < 400 || frame % 500 != 400 {
+            continue;
+        }
+        let state = old.save_state();
+        for f in frame..(frame + 90).min(options.frames + 1) {
+            other.run_frame(held(options, f));
+        }
+        other.load_state(&state)?;
+        for f in frame..(frame + 60).min(options.frames + 1) {
+            old.run_frame(held(options, f));
+            other.run_frame(held(options, f));
+            if frame_hashes(&mut old) != frame_hashes(&mut other) {
+                return Err(format!("frame {f} differs, after the state of frame {frame}"));
+            }
+            checked += 1;
+        }
+        frame = (frame + 60).min(options.frames + 1);
+    }
+    Ok(checked)
 }
 
 #[derive(Default)]
@@ -475,19 +571,41 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let start = Instant::now();
+            let before = cpu_time(start);
             for frame in 1..=options.frames {
                 console.run_frame(held(&options, frame));
             }
-            let took = start.elapsed();
+            let seconds = start.elapsed().as_secs_f64();
+            let us = (cpu_time(start) - before) * 1e6 / options.frames.max(1) as f64;
+            let ram = ram_hash(&console);
             println!(
-                "{} frames in {:.3} s ({:.1} us a frame), picture {:016x}",
+                "{{\"frames\": {}, \"seconds\": {seconds:.4}, \"us\": {us:.2}, \"ram\": \"{ram:016x}\", \"fps\": {:.0}, \"picture\": \"{:016x}\"}}",
                 options.frames,
-                took.as_secs_f64(),
-                took.as_secs_f64() * 1e6 / options.frames as f64,
+                options.frames as f64 / seconds,
                 hash(console.picture())
             );
             Ok(())
         }
+        "verify" | "core" => (|| {
+            let Some(out) = options.out.as_deref() else {
+                return Err("--out is needed".into());
+            };
+            let mut bytes = Vec::with_capacity(options.frames * 32);
+            for frame in 1..=options.frames {
+                console.run_frame(held(&options, frame));
+                let [ram, picture, sound, state] = frame_hashes(&mut console);
+                if command == "core" {
+                    bytes.extend(hash_bytes(ram, &state.to_le_bytes()).to_le_bytes());
+                } else {
+                    [ram, picture, sound, state].iter().for_each(|h| bytes.extend(h.to_le_bytes()));
+                }
+            }
+            std::fs::write(out, bytes)
+                .map_err(|e| format!("{out}: {e}"))
+                .inspect(|()| println!("{} frames", options.frames))
+        })(),
+        "reload" => reload(&console, &options)
+            .map(|checked| println!("{checked} frames after loading were the same")),
         "shot" => (|| {
             let out = options.out.clone().unwrap_or_else(|| "shot".into());
             let at = if options.at.is_empty() { vec![options.frames] } else { options.at.clone() };

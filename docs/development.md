@@ -55,6 +55,9 @@ diagnostics:
 
 ```sh
 cargo run --release -p odemu-dev -- run GAME.bin --frames 600
+cargo run --release -p odemu-dev -- verify GAME.bin --frames 600 --out /tmp/hashes.bin
+cargo run --release -p odemu-dev -- core GAME.bin --frames 600 --out /tmp/core.bin
+cargo run --release -p odemu-dev -- reload GAME.bin --frames 1200
 cargo run --release -p odemu-dev -- shot GAME.bin --at 120,300 --out /tmp/shot
 cargo run --release -p odemu-dev -- wav GAME.bin --frames 300 --out /tmp/sound.wav
 cargo run --release -p odemu-dev -- bios GAME.bin --frames 600 --calls 40
@@ -65,9 +68,10 @@ cargo run --release -p odemu-dev -- regs GAME.bin --frames 60
 cargo run --release -p odemu-dev -- charset /tmp/o2chars.bin
 ```
 
-`--hold F:NAMES` holds joystick directions (`up`, `down`, `left`, `right`, `fire`, `2up`..`2fire`)
-or keyboard keys across frame spans (semicolon-separated), and `--pal` selects the PAL 8245
-Videopac machine.
+`--plays` applies deterministic keyboard (`1`) and joystick inputs, `--hold F:NAMES` holds
+joystick directions (`up`, `down`, `left`, `right`, `fire`, `2up`..`2fire`) or keyboard keys
+across frame spans (semicolon-separated), and `--pal` selects the PAL 8245 Videopac machine.
+`verify`, `core`, `reload`, and JSON output from `run` match forge's `tools/builds.py`.
 
 ## Watching the original BIOS
 
