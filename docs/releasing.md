@@ -44,7 +44,7 @@ Published files (with `<prefix>` = `odemu-<commit>` on `main` or `odemu` on a st
 Every published artifact carries a GitHub build provenance attestation verifiable with:
 
 ```sh
-gh attestation verify <file> --repo emuforge/odemu
+gh attestation verify <file> --repo emuforge/odemu --signer-repo emuforge/forge
 ```
 
 `odemu --version` prints the version and commit the binary was built from.
