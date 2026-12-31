@@ -23,7 +23,7 @@ Per-game test results belong strictly in the
 | App | Crate | State |
 |---|---|---|
 | Standalone app | `apps/odemu` | Implemented on `forge-app`: Linux (x86-64/arm64, glibc/musl), universal macOS, Windows x86-64, Android arm64, iOS arm64; automatic NTSC/PAL detection, single-player dual-stick routing + live P1/P2 swap, 48-key keyboard + `L2`-held `"O2 KEYBOARD"` overlay, 10 savestate slots, fast forward, default-built extras (`phosphor`, `overscan`, `keypad`) |
-| Libretro and `forge-c` core | `apps/odemu-libretro` | Implemented: dual-export dynamic library (`retro_*` + `emuforge_*` v0.2 ABI) with bundled Odyssey 2 controller SVG/layout assets |
+| Libretro and `forge-c` core | `apps/odemu-libretro` | Implemented: dual-export dynamic library (`retro_*` + `forge-c` C ABI `emuforge_*`) with bundled Odyssey 2 controller SVG/layout assets |
 | WebAssembly core | `apps/odemu-wasm` | Implemented: zero-import `wasm32-unknown-unknown` core via `forge-wasm` |
 | Compatibility lab | `apps/odemu-lab` | Implemented on `forge-sweep`: `list`, `steady`, `sweep`, and `pack` |
 | Developer CLI | `apps/odemu-dev` | Implemented: `run`, `shot`, `wav`, `bios`, `taps`, `vblanks`, `handoff`, `notes`, `regs`, `charset`, plus opt-in `--features firmware` (`compare`, `--firmware`) |

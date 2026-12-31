@@ -80,6 +80,12 @@ Selecting the overlay's `RESET` key asserts the console's hardware reset (return
 
 ## Settings
 
+Press `F1`, `Escape`, or the gamepad Guide button in standalone mode to open the shared
+`forge-app` mini-frontend pause menu. It supports gamepad, keyboard, mouse, and touch navigation
+across 16 languages (matching the OS locale automatically), with DPI-aware landscape and portrait
+layouts, ten savestate slot cards with thumbnails, and categorized display, audio, core, controls,
+and touch settings.
+
 The menu contains shared `forge-app` settings (Fullscreen, Aspect, VSync, Show FPS, Volume) plus
 the Odyssey 2 / Videopac and extra settings below (defined in `apps/odemu/src/lib.rs`):
 
@@ -107,7 +113,7 @@ paths on macOS and Windows, and app-private storage on Android and iOS.
 
 See [Savestates](savestates.md) for the exact `forge-state` envelope and section layout.
 
-## Platform notes
+## Platform notes and the emuforge ecosystem
 
 - **Linux (x86-64 and arm64, glibc and musl):** Portable `.AppImage` and `.tar.gz` packages.
 - **macOS (universal arm64 + x86-64):** Unpack `odemu.app` from the `.zip`. Pre-releases are
@@ -115,7 +121,17 @@ See [Savestates](savestates.md) for the exact `forge-state` envelope and section
 - **Windows (x86-64):** Portable `.zip` with `odemu.exe` (static MSVC CRT).
 - **Android (arm64):** Signed `.apk` and `odemu_libretro_android.so` zip for RetroArch.
 - **iOS (arm64):** Unsigned/ad-hoc `.ipa` and `odemu_core.framework` zip.
-- **WebAssembly (`wasm32`):** Zero-import `odemu.wasm` module with `emuforge-wasm.mjs` and
-  `emuforge-wasm.d.ts` bindings (loads bare ROMs and `.zip` archives directly).
-- **Libretro and `forge-c` (`apps/odemu-libretro`):** Dual-export dynamic library (`retro_*` +
-  `emuforge_*` v0.2 ABI) bundled with `odemu_libretro.info` and RetroArch install scripts.
+- **WebAssembly (`wasm32`) and [wasmemu](https://emuforge.org/web/):** Zero-import `odemu.wasm`
+  module paired with `forge`'s shared `emuforge-worker.mjs` runtime and `wasmemu-ui.wasm`
+  in-game overlay. Published automatically to the `stable` and `nightly` channels at
+  `wasmemu.emuforge.org` for embedding with `<emuforge-player>` or bundling with `wasmemu-pack`.
+- **[emuforge frontend](https://emuforge.org/frontend/):** Multi-system desktop and mobile app
+  that fetches odemu's SHA-256-verified `forge-c` core on demand and shares saves and savestates
+  with standalone builds.
+- **[emuserver](https://emuforge.org/server/):** Self-hosted library server that plays your games
+  in any browser via WebAssembly or streams them from the server, pairs with the emuforge app for
+  native playback, and syncs saves and savestates across devices.
+- **Libretro and `forge-c` (`apps/odemu-libretro`):** Dual-export dynamic library
+  (`odemu_libretro.so`, `.dylib`, `.dll`, or `_android.so`) exporting both the libretro ABI
+  (`retro_*`) and emuforge's native `forge-c` C ABI (`emuforge_*`), bundled with
+  `odemu_libretro.info` and platform RetroArch install scripts.
